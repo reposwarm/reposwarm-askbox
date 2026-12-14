@@ -37,7 +37,7 @@ The container is designed to run anywhere:
 
 Same image everywhere. No vendor lock-in.
 
-> **Note:** The Claude Agent SDK adapter gives the agent read-only tools only (`Read`, `Glob`, `Grep`). It cannot run shell commands or write files.
+> **Note:** The Claude Agent SDK adapter offers the model only the `Read`, `Glob` and `Grep` tools: no shell, write or web tools. It does not load `.claude` settings (hooks) or `.mcp.json` servers from the arch-hub or from the user's home, so hub files cannot start commands. `Read` and `Grep` are not yet limited to the arch-hub folder: they can read any file the container user can read.
 
 ## Quick Start (standalone)
 

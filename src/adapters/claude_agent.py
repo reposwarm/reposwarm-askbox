@@ -25,7 +25,9 @@ class ClaudeAgentAdapter(AgentAdapter):
     The agent explores the arch-hub directory with read-only tools only.
     `tools` limits which built-in tools exist at all (so Bash, Write, Edit,
     WebFetch etc. are not offered to the model); `disallowed_tools` denies
-    them again as a second layer. No `bypassPermissions`.
+    them again as a second layer. No `bypassPermissions`. Settings files
+    (hooks) and MCP config in the hub are not loaded, since the hub is
+    cloned content and those files can run commands.
     """
 
     def __init__(self, model: str | None = None, max_turns: int = 50):
@@ -37,6 +39,10 @@ class ClaudeAgentAdapter(AgentAdapter):
             tools=list(READ_ONLY_TOOLS),
             allowed_tools=list(READ_ONLY_TOOLS),
             disallowed_tools=list(DISALLOWED_TOOLS),
+            # Never load .claude settings (hooks, permissions) from the hub or the user.
+            setting_sources=[],
+            # Ignore .mcp.json in the hub and any user MCP config.
+            extra_args={"strict-mcp-config": None},
             system_prompt=system_prompt,
             cwd=arch_hub_path,
             max_turns=self.max_turns,
