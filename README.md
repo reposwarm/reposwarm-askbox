@@ -37,7 +37,7 @@ The container is designed to run anywhere:
 
 Same image everywhere. No vendor lock-in.
 
-> **Note:** The image sets `IS_SANDBOX=1` so the Claude Agent SDK's `bypassPermissions` mode works as root inside Docker. This is baked in — you don't need to set it yourself.
+> **Note:** The Claude Agent SDK adapter gives the agent read-only tools only (`Read`, `Glob`, `Grep`). It cannot run shell commands or write files.
 
 ## Quick Start (standalone)
 
