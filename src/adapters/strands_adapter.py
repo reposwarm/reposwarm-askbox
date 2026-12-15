@@ -2,6 +2,7 @@
 
 import asyncio
 import os
+from botocore.config import Config as BotocoreConfig
 from strands import Agent, tool
 from strands.models.bedrock import BedrockModel
 from strands.models.anthropic import AnthropicModel
@@ -14,6 +15,8 @@ from src.arch_hub import ArchHub
 # Bedrock: the cross-region inference profile (ACTIVE in `aws bedrock list-inference-profiles`).
 DEFAULT_BEDROCK_MODEL = "us.anthropic.claude-sonnet-5-5"
 DEFAULT_ANTHROPIC_MODEL = "claude-sonnet-5-5"
+# Longest wait for one model response read, so a hung call ends instead of holding the job.
+MODEL_READ_TIMEOUT_SECONDS = float(os.environ.get("MODEL_READ_TIMEOUT_SECONDS", "120"))
 
 
 def resolve_model_id(model_id: str | None, use_bedrock: bool) -> str:
@@ -109,9 +112,13 @@ class StrandsAdapter(AgentAdapter):
             model = BedrockModel(
                 model_id=model_id,
                 region_name=os.environ.get("AWS_REGION", "us-east-1"),
+                boto_client_config=BotocoreConfig(read_timeout=MODEL_READ_TIMEOUT_SECONDS),
             )
         else:
-            model = AnthropicModel(model_id=model_id)
+            model = AnthropicModel(
+                model_id=model_id,
+                client_args={"timeout": MODEL_READ_TIMEOUT_SECONDS},
+            )
 
         agent = Agent(
             model=model,

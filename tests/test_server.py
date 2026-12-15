@@ -121,25 +121,19 @@ class TestArchHubRefresh:
         assert resp.status_code == 400
 
     @patch("src.server.clone_arch_hub")
-    def test_refresh_with_url_succeeds(self, mock_clone):
+    def test_refresh_configured_hub_succeeds(self, mock_clone, tmp_path, monkeypatch):
         from src import server
         from src.server import app
 
-        # Create a temp dir with a fake arch file
-        os.makedirs("/tmp/test-askbox-arch", exist_ok=True)
-        with open("/tmp/test-askbox-arch/test-repo.arch.md", "w") as f:
-            f.write("# Test")
-
-        server.ARCH_HUB_PATH = "/tmp/test-askbox-arch"
+        (tmp_path / "test-repo.arch.md").write_text("# Test")
+        monkeypatch.setattr(server, "ARCH_HUB_PATH", str(tmp_path))
+        monkeypatch.setattr(server, "ARCH_HUB_URL", "https://github.com/test/hub.git")
+        monkeypatch.setattr(server, "question_lock", asyncio.Lock())
 
         client = TestClient(app)
-        resp = client.post("/arch-hub/refresh?url=https://github.com/test/hub.git")
+        resp = client.post("/arch-hub/refresh")
         assert resp.status_code == 200
         data = resp.json()
         assert data["status"] == "refreshed"
-        assert data["repos"] >= 1
-
-        # Cleanup
-        server.ARCH_HUB_PATH = "/tmp/arch-hub"
-        os.remove("/tmp/test-askbox-arch/test-repo.arch.md")
-        os.rmdir("/tmp/test-askbox-arch")
+        assert data["repos"] == 1
+        mock_clone.assert_called_once_with("https://github.com/test/hub.git", str(tmp_path), "main")
