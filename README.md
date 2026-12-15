@@ -122,7 +122,8 @@ docker run --rm \
 | **Options** | | |
 | `ASKBOX_ADAPTER` | No | Agent adapter: `claude-agent-sdk` (default) or `strands` |
 | `MODEL_ID` | No | Override model. Default: the Claude Agent SDK's own default; for `strands`, `us.anthropic.claude-sonnet-5-5` on Bedrock, `claude-sonnet-5-5` on the Anthropic API |
-| `ASKBOX_ALLOWED_MODELS` | No | Comma-separated models a `POST /ask` request may pick. Default: none, only `MODEL_ID` |
+| `ASKBOX_ALLOWED_MODELS` | No | Comma-separated extra models a `POST /ask` request may pick. Always allowed: `MODEL_ID`, `ANTHROPIC_MODEL`, and the current RepoSwarm models (`src/models.py`): aliases `sonnet`, `opus`, `haiku`, `fable`, `sonnet-4.6`, `opus-4.6`, or their IDs in the active mode's form (`us.anthropic.*` on Bedrock, plain `claude-*` otherwise) |
+| `ASKBOX_MAX_ANSWER_CHARS` | No | Longest answer kept per job; longer answers are cut (default: `100000`). Questions are limited to 20000 characters |
 | `ASKBOX_MAX_PENDING_JOBS` | No | Questions waiting or running before `POST /ask` answers 429 (default: `20`) |
 | `ASKBOX_JOB_TIMEOUT_SECONDS` | No | Deadline for one question; past it the job fails and the next one starts (default: `900`) |
 | `ASKBOX_JOB_TTL_SECONDS` | No | How long a finished job is kept (default: `3600`) |
