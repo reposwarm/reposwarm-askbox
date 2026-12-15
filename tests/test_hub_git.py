@@ -127,6 +127,14 @@ def test_token_scoped_to_the_exact_origin_and_kept_out_of_config(git_home, url, 
     assert env["GIT_TERMINAL_PROMPT"] == "0"
 
 
+@pytest.mark.parametrize("url", ["https://github.com/a/b.git", "https://gitlab.example.com/a/b.git"])
+def test_raw_token_vars_are_not_in_the_git_child_env(git_home, monkeypatch, url):
+    monkeypatch.setenv("GH_TOKEN", "FAKE_GH_TOKEN")
+    env = arch_hub._git_env(url)
+    assert "GITHUB_TOKEN" not in env and "GH_TOKEN" not in env
+    assert "FAKE_GH_TOKEN" not in env.values()
+
+
 def test_appends_after_existing_git_config_count(git_home, monkeypatch):
     monkeypatch.setenv("GIT_CONFIG_COUNT", "2")
     env = arch_hub._git_env("https://github.com/a/b.git")
@@ -192,15 +200,16 @@ def test_clone_puts_token_only_in_child_env_and_ends_options(git_home, tmp_path,
 
 
 def test_update_of_private_hub_uses_the_same_auth_and_the_new_url_and_branch(git_home, tmp_path, monkeypatch):
-    """askbox-7/-8: an existing clone is re-pointed, fetched with auth, and reset."""
+    """askbox-7/-8: an existing clone fetches from the new URL with auth, then is re-pointed and reset."""
     hub = tmp_path / "hub"
     (hub / ".git").mkdir(parents=True)
     calls = []
     monkeypatch.setattr(arch_hub.subprocess, "run", _recording_run(calls))
     clone_arch_hub("https://github.com/o/other.git", str(hub), "dev")
     cmds = [c for c, _ in calls]
-    assert cmds[0][-4:] == ["remote", "set-url", "origin", "https://github.com/o/other.git"]
-    assert "fetch" in cmds[1] and cmds[1][-1] == "+refs/heads/dev:refs/remotes/origin/dev"
+    assert "fetch" in cmds[0] and cmds[0][-2:] == ["https://github.com/o/other.git",
+                                                   "+refs/heads/dev:refs/remotes/origin/dev"]
+    assert cmds[1][-4:] == ["remote", "set-url", "origin", "https://github.com/o/other.git"]
     assert "reset" in cmds[2] and "refs/remotes/origin/dev" in cmds[2]
     for cmd, kw in calls:
         assert not any(TOKEN in a for a in cmd)
@@ -267,6 +276,18 @@ def test_real_clone_then_refresh_follows_force_push_and_branch_change(local_remo
 
     assert TOKEN not in (hub / ".git" / "config").read_text()
     assert (git_home / ".gitconfig").read_text() == global_before
+
+
+def test_failed_fetch_keeps_the_old_origin(local_remote, tmp_path):
+    url, _ = local_remote
+    hub = tmp_path / "hub"
+    clone_arch_hub(url, str(hub))
+    with pytest.raises(HubError):
+        clone_arch_hub(f"file://{tmp_path}/missing.git", str(hub))
+    origin = subprocess.run(["git", "-C", str(hub), "remote", "get-url", "origin"],
+                            capture_output=True, text=True).stdout.strip()
+    assert origin == url
+    assert (hub / "one.arch.md").exists()
 
 
 def test_real_clone_ignores_option_like_branch(local_remote, tmp_path):

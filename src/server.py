@@ -7,13 +7,14 @@ import uuid
 from contextlib import asynccontextmanager
 from enum import Enum
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from src.agent import clone_arch_hub, get_adapter, SYSTEM_PROMPT
 from src.arch_hub import HubError, arch_files, validate_hub_url
+from src.models import ModelNotAllowed, resolve_request_model
 
 
 # ---------------------------------------------------------------------------
@@ -36,13 +37,24 @@ def _env_list(name: str) -> set[str]:
 # else must be listed by the operator.
 ALLOWED_HUB_URLS = _env_list("ARCH_HUB_ALLOWED_URLS")
 ALLOWED_HUB_BRANCHES = _env_list("ARCH_HUB_ALLOWED_BRANCHES")
-ALLOWED_MODELS = _env_list("ASKBOX_ALLOWED_MODELS")
 # Job limits: questions waiting or running, finished jobs kept, how long a
 # finished job is kept, and how long one question may run.
 MAX_PENDING_JOBS = int(os.environ.get("ASKBOX_MAX_PENDING_JOBS", "20"))
 MAX_STORED_JOBS = int(os.environ.get("ASKBOX_MAX_STORED_JOBS", "200"))
 JOB_TTL_SECONDS = float(os.environ.get("ASKBOX_JOB_TTL_SECONDS", "3600"))
 JOB_TIMEOUT_SECONDS = float(os.environ.get("ASKBOX_JOB_TIMEOUT_SECONDS", "900"))
+# Size limits, so the stored jobs stay bounded in memory, not just in count.
+MAX_QUESTION_CHARS = 20_000
+MAX_REPOS = 100
+MAX_ANSWER_CHARS = int(os.environ.get("ASKBOX_MAX_ANSWER_CHARS", "100000"))
+MAX_ERROR_CHARS = 2_000
+MAX_LIST_LIMIT = 200
+
+
+def _clip(text: str, limit: int) -> str:
+    if len(text) <= limit:
+        return text
+    return text[:limit] + f"\n\n[truncated: {len(text) - limit} more characters]"
 
 
 # ---------------------------------------------------------------------------
@@ -56,10 +68,11 @@ class AskStatus(str, Enum):
 
 
 class AskRequest(BaseModel):
-    question: str
+    question: str = Field(..., min_length=1, max_length=MAX_QUESTION_CHARS)
     adapter: Literal["claude-agent-sdk", "strands"] | None = None
-    model: str | None = None
-    repos: list[str] | None = Field(None, description="Filter to specific repos (not yet implemented)")
+    model: str | None = Field(None, max_length=200)
+    repos: list[Annotated[str, Field(max_length=200)]] | None = Field(
+        None, max_length=MAX_REPOS, description="Filter to specific repos (not yet implemented)")
 
 
 class AskJob(BaseModel):
@@ -192,9 +205,10 @@ async def ask(req: AskRequest):
     if not arch_hub_ready:
         raise HTTPException(status_code=503, detail="Arch-hub not loaded. Set ARCH_HUB_URL or POST /arch-hub/refresh")
 
-    model = (req.model or "").strip() or None
-    if model and model != DEFAULT_MODEL and model not in ALLOWED_MODELS:
-        raise HTTPException(status_code=400, detail="model is not allowed (operator: list it in ASKBOX_ALLOWED_MODELS)")
+    try:
+        model = resolve_request_model(req.model)
+    except ModelNotAllowed as e:
+        raise HTTPException(status_code=400, detail=str(e))
 
     _prune_jobs()
     pending = sum(1 for j in jobs.values() if j.status in (AskStatus.queued, AskStatus.running))
@@ -227,7 +241,7 @@ async def get_job(job_id: str):
 
 
 @app.get("/ask", response_model=list[AskJob])
-async def list_jobs(limit: int = 20, status: AskStatus | None = None):
+async def list_jobs(limit: int = Query(20, ge=1, le=MAX_LIST_LIMIT), status: AskStatus | None = None):
     _prune_jobs()
     result = sorted(jobs.values(), key=lambda j: j.created_at, reverse=True)
     if status:
@@ -296,6 +310,7 @@ async def _run_job(job: AskJob, model_override: str | None = None):
                 timeout=JOB_TIMEOUT_SECONDS,
             )
 
+            answer = _clip(answer or "", MAX_ANSWER_CHARS)
             job.answer = answer
             job.status = AskStatus.completed
             job.completed_at = time.time()
@@ -315,9 +330,9 @@ async def _run_job(job: AskJob, model_override: str | None = None):
             print(f"[askbox] Job {job.id} timed out", flush=True)
         except Exception as e:
             job.status = AskStatus.failed
-            job.error = str(e)
+            job.error = _clip(str(e), MAX_ERROR_CHARS)
             job.completed_at = time.time()
-            print(f"[askbox] Job {job.id} failed: {e}", flush=True)
+            print(f"[askbox] Job {job.id} failed: {job.error}", flush=True)
 
 
 # ---------------------------------------------------------------------------

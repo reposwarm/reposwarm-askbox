@@ -9,12 +9,12 @@ from strands.models.anthropic import AnthropicModel
 
 from src.adapters import AgentAdapter
 from src.arch_hub import ArchHub
+from src.models import MODEL_TABLE
 
 
 # Default Claude Sonnet 5.5 IDs, used when neither the caller nor MODEL_ID names a model.
 # Bedrock: the cross-region inference profile (ACTIVE in `aws bedrock list-inference-profiles`).
-DEFAULT_BEDROCK_MODEL = "us.anthropic.claude-sonnet-5-5"
-DEFAULT_ANTHROPIC_MODEL = "claude-sonnet-5-5"
+DEFAULT_ANTHROPIC_MODEL, DEFAULT_BEDROCK_MODEL = MODEL_TABLE["sonnet"]
 # Longest wait for one model response read, so a hung call ends instead of holding the job.
 MODEL_READ_TIMEOUT_SECONDS = float(os.environ.get("MODEL_READ_TIMEOUT_SECONDS", "120"))
 

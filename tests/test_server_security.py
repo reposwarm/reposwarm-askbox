@@ -27,7 +27,8 @@ def srv(tmp_path, monkeypatch):
     monkeypatch.setattr(server, "OUTPUT_DIR", str(tmp_path / "out"))
     monkeypatch.setattr(server, "ALLOWED_HUB_URLS", set(), raising=False)
     monkeypatch.setattr(server, "ALLOWED_HUB_BRANCHES", set(), raising=False)
-    monkeypatch.setattr(server, "ALLOWED_MODELS", set(), raising=False)
+    for name in ("ASKBOX_ALLOWED_MODELS", "MODEL_ID", "ANTHROPIC_MODEL", "CLAUDE_CODE_USE_BEDROCK"):
+        monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(server, "DEFAULT_MODEL", None)
     monkeypatch.setattr(server, "arch_hub_ready", True)
     monkeypatch.setattr(server, "question_lock", asyncio.Lock())
@@ -141,14 +142,139 @@ def _no_run(monkeypatch):
     monkeypatch.setattr(server, "_run_job", fake)
 
 
-def test_caller_cannot_pick_an_unlisted_model(srv, monkeypatch):
-    """askbox-10: any caller could choose any (costly) model."""
+def _posted_models(srv, monkeypatch):
+    seen = []
+
+    async def fake(job, model=None):
+        seen.append(model)
+    monkeypatch.setattr(server, "_run_job", fake)
+    return seen
+
+
+@pytest.mark.parametrize("model", ["claude-3-opus-20240229", "gpt-5", "sonnet-9", "us.anthropic.claude-sonnet-5-5"])
+def test_caller_cannot_pick_an_unlisted_model(srv, monkeypatch, model):
+    """askbox-10: any caller could choose any (costly) model. Bedrock IDs are wrong in Claude API mode."""
     _no_run(monkeypatch)
+    resp = TestClient(srv.app).post("/ask", json={"question": "q", "model": model})
+    assert resp.status_code == 400
+    assert "ASKBOX_ALLOWED_MODELS" in resp.json()["detail"]
+
+
+def test_plain_id_is_refused_in_bedrock_mode(srv, monkeypatch):
+    _no_run(monkeypatch)
+    monkeypatch.setenv("CLAUDE_CODE_USE_BEDROCK", "1")
+    resp = TestClient(srv.app).post("/ask", json={"question": "q", "model": "claude-sonnet-5-5"})
+    assert resp.status_code == 400 and "Bedrock" in resp.json()["detail"]
+
+
+# What a released ask-cli v0.2.7 sends for each alias (sweep-1/askc-1-test.md):
+# the alias itself with no provider, else the resolved ID for the provider.
+ASKC_V027 = {
+    "bedrock": {
+        "sonnet": "us.anthropic.claude-sonnet-5-5", "opus": "us.anthropic.claude-opus-5-5",
+        "haiku": "us.anthropic.claude-haiku-5-5", "fable": "us.anthropic.claude-fable-5-2",
+        "sonnet-4.6": "us.anthropic.claude-sonnet-4-6", "opus-4.6": "us.anthropic.claude-opus-4-6-v1",
+    },
+    "anthropic": {
+        "sonnet": "claude-sonnet-5-5", "opus": "claude-opus-5-5", "haiku": "claude-haiku-5-5",
+        "fable": "claude-fable-5-2", "sonnet-4.6": "claude-sonnet-4-6", "opus-4.6": "claude-opus-4-6",
+    },
+}
+
+
+@pytest.mark.parametrize("mode", ["bedrock", "anthropic"])
+@pytest.mark.parametrize("alias", list(ASKC_V027["bedrock"]))
+def test_released_clients_get_a_current_model(srv, monkeypatch, mode, alias):
+    """MF-2: ask-cli v0.2.7 / reposwarm-cli v1.3.187 --model must not get 400."""
+    seen = _posted_models(srv, monkeypatch)
+    monkeypatch.setenv("CLAUDE_CODE_USE_BEDROCK", "1" if mode == "bedrock" else "")
     client = TestClient(srv.app)
-    assert client.post("/ask", json={"question": "q", "model": "claude-opus-5-5"}).status_code == 400
-    monkeypatch.setattr(srv, "ALLOWED_MODELS", {"claude-opus-5-5"})
-    assert client.post("/ask", json={"question": "q", "model": "claude-opus-5-5"}).status_code == 200
-    assert client.post("/ask", json={"question": "q", "model": "  "}).status_code == 200
+    sent_id = ASKC_V027[mode][alias]
+    assert client.post("/ask", json={"question": "q", "model": sent_id}).status_code == 200
+    # No provider in ask-cli (and reposwarm-cli as typed): the alias itself.
+    assert client.post("/ask", json={"question": "q", "model": alias}).status_code == 200
+    assert client.post("/ask", json={"question": "q", "model": alias.upper()}).status_code == 200
+    assert seen == [sent_id, sent_id, sent_id]
+
+
+@pytest.mark.parametrize("var", ["MODEL_ID", "ANTHROPIC_MODEL", "ASKBOX_ALLOWED_MODELS"])
+def test_operator_configured_model_is_accepted_as_given(srv, monkeypatch, var):
+    seen = _posted_models(srv, monkeypatch)
+    monkeypatch.setenv(var, "my-proxy-model")
+    resp = TestClient(srv.app).post("/ask", json={"question": "q", "model": " my-proxy-model "})
+    assert resp.status_code == 200 and seen == ["my-proxy-model"]
+
+
+def test_blank_request_model_uses_the_default(srv, monkeypatch):
+    seen = _posted_models(srv, monkeypatch)
+    assert TestClient(srv.app).post("/ask", json={"question": "q", "model": "  "}).status_code == 200
+    assert seen == [None]
+
+
+def test_model_table_matches_the_agreed_table():
+    """Pinned to sweep-1/model-table.md (reposwarm-api src/providers.json at 1b26df0)."""
+    from src.models import MODEL_TABLE
+    from src.adapters import strands_adapter
+    assert MODEL_TABLE == {
+        alias: (ASKC_V027["anthropic"][alias], ASKC_V027["bedrock"][alias]) for alias in ASKC_V027["bedrock"]
+    }
+    assert (strands_adapter.DEFAULT_ANTHROPIC_MODEL, strands_adapter.DEFAULT_BEDROCK_MODEL) == MODEL_TABLE["sonnet"]
+
+
+@pytest.mark.parametrize("body", [
+    {"question": "x" * 20_001},
+    {"question": ""},
+    {"question": "q", "repos": ["r"] * 101},
+    {"question": "q", "repos": ["r" * 201]},
+    {"question": "q", "model": "m" * 201},
+])
+def test_oversized_request_is_rejected(srv, monkeypatch, body):
+    """MF-1: a question (or repos list) of any size was stored per job."""
+    _no_run(monkeypatch)
+    resp = TestClient(srv.app).post("/ask", json=body)
+    assert resp.status_code == 422
+    assert srv.jobs == {}
+
+
+@pytest.mark.parametrize("limit", [0, 201, 100000])
+def test_list_limit_is_capped(srv, limit):
+    assert TestClient(srv.app).get("/ask", params={"limit": limit}).status_code == 422
+
+
+def test_stored_bytes_stay_bounded_under_a_flood(srv, monkeypatch):
+    """MF-1: max-size questions with huge answers and errors, far past the caps."""
+    monkeypatch.setattr(srv, "MAX_STORED_JOBS", 10)
+    monkeypatch.setattr(srv, "MAX_PENDING_JOBS", 5)
+    calls = {"n": 0}
+
+    class Huge:
+        async def ask(self, **kw):
+            calls["n"] += 1
+            if calls["n"] % 2:
+                raise RuntimeError("e" * 5_000_000)
+            return "a" * 5_000_000
+
+    monkeypatch.setattr(srv, "get_adapter", lambda name, model: Huge())
+
+    async def scenario():
+        transport = httpx.ASGITransport(app=srv.app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            for _ in range(40):
+                for _ in range(5):
+                    await client.post("/ask", json={"question": "q" * srv.MAX_QUESTION_CHARS})
+                while any(j.status in (srv.AskStatus.queued, srv.AskStatus.running) for j in srv.jobs.values()):
+                    await asyncio.sleep(0.01)
+            listed = await client.get("/ask", params={"limit": 200})
+        return listed
+
+    listed = asyncio.run(asyncio.wait_for(scenario(), 60))
+    stored = sum(len(j.question) + len(j.answer or "") + len(j.error or "") for j in srv.jobs.values())
+    per_job = srv.MAX_QUESTION_CHARS + srv.MAX_ANSWER_CHARS + 100
+    assert calls["n"] == 200
+    assert len(srv.jobs) <= srv.MAX_STORED_JOBS + srv.MAX_PENDING_JOBS
+    assert stored <= (srv.MAX_STORED_JOBS + srv.MAX_PENDING_JOBS) * per_job
+    assert len(listed.content) <= (srv.MAX_STORED_JOBS + srv.MAX_PENDING_JOBS) * per_job * 2
+    assert all(len(j.error or "") <= srv.MAX_ERROR_CHARS + 100 for j in srv.jobs.values())
 
 
 def test_pending_jobs_are_capped(srv, monkeypatch):

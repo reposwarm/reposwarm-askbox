@@ -75,7 +75,8 @@ def validate_branch(branch: str) -> str:
 def _git_env(url: str) -> dict[str, str]:
     """Environment for one git command against url (already validated)."""
     env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
-    for k in (_ENV_USER, _ENV_PASS):
+    # Our helper reads only _ENV_PASS, so no git child (or a user's gh helper) gets the raw token vars.
+    for k in (_ENV_USER, _ENV_PASS, "GITHUB_TOKEN", "GH_TOKEN"):
         env.pop(k, None)
     token = os.environ.get("GITHUB_TOKEN", "")
     parts = urlsplit(url)
@@ -118,18 +119,19 @@ def _git(args: list[str], url: str) -> None:
 def clone_arch_hub(url: str, path: str, branch: str = "main") -> None:
     """Clone the arch-hub into path, or bring an existing clone to url@branch.
 
-    An existing clone is pointed at url, fetched (with the same credentials as a
-    clone) and hard-reset to the branch, so a changed URL or branch, a force-push
-    or a private hub all work.
+    An existing clone fetches the branch from url (with the same credentials as
+    a clone), and only then is origin set to url and the tree hard-reset, so a
+    changed URL or branch, a force-push or a private hub all work, and a failed
+    fetch leaves the clone as it was.
     """
     url = validate_hub_url(url)
     branch = validate_branch(branch)
     target = Path(path)
     if (target / ".git").exists():
         t = str(target)
-        _git(["-C", t, "remote", "set-url", "origin", url], url)
-        _git(["-C", t, "fetch", "--depth", "1", "--no-tags", "origin",
+        _git(["-C", t, "fetch", "--depth", "1", "--no-tags", url,
               f"+refs/heads/{branch}:refs/remotes/origin/{branch}"], url)
+        _git(["-C", t, "remote", "set-url", "origin", url], url)
         _git(["-C", t, "reset", "--hard", "-q", f"refs/remotes/origin/{branch}", "--"], url)
     else:
         target.mkdir(parents=True, exist_ok=True)
