@@ -118,7 +118,7 @@ docker run --rm \
 | `LITELLM_API_KEY` | * | LiteLLM API key |
 | **Options** | | |
 | `ASKBOX_ADAPTER` | No | Agent adapter: `claude-agent-sdk` (default) or `strands` |
-| `MODEL_ID` | No | Override model (default: claude-sonnet-4-20250514) |
+| `MODEL_ID` | No | Override model. Default: the Claude Agent SDK's own default; for `strands`, `us.anthropic.claude-sonnet-5-5` on Bedrock, `claude-sonnet-5-5` on the Anthropic API |
 | `MAX_TOOL_CALLS` | No | Max agent tool invocations (default: 50) |
 | `OUTPUT_DIR` | No | Where to write answer (default: `/output`) |
 | `STATUS_FILE` | No | Write progress updates to this file |

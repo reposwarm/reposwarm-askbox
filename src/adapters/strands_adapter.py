@@ -1,5 +1,6 @@
 """Strands SDK adapter — uses custom arch-hub tools."""
 
+import asyncio
 import os
 from strands import Agent, tool
 from strands.models.bedrock import BedrockModel
@@ -7,6 +8,18 @@ from strands.models.anthropic import AnthropicModel
 
 from src.adapters import AgentAdapter
 from src.arch_hub import ArchHub
+
+
+# Default Claude Sonnet 5.5 IDs, used when neither the caller nor MODEL_ID names a model.
+# Bedrock: the cross-region inference profile (ACTIVE in `aws bedrock list-inference-profiles`).
+DEFAULT_BEDROCK_MODEL = "us.anthropic.claude-sonnet-5-5"
+DEFAULT_ANTHROPIC_MODEL = "claude-sonnet-5-5"
+
+
+def resolve_model_id(model_id: str | None, use_bedrock: bool) -> str:
+    """The caller's model, else MODEL_ID, else the default. Empty values count as unset."""
+    default = DEFAULT_BEDROCK_MODEL if use_bedrock else DEFAULT_ANTHROPIC_MODEL
+    return (model_id or "").strip() or os.environ.get("MODEL_ID", "").strip() or default
 
 
 # Module-level arch hub reference for tools
@@ -91,15 +104,14 @@ class StrandsAdapter(AgentAdapter):
 
         # Determine model
         use_bedrock = os.environ.get("CLAUDE_CODE_USE_BEDROCK") == "1"
+        model_id = resolve_model_id(self.model_id, use_bedrock)
         if use_bedrock:
             model = BedrockModel(
-                model_id=self.model_id or os.environ.get("MODEL_ID", "us.anthropic.claude-sonnet-4-20250514-v1:0"),
+                model_id=model_id,
                 region_name=os.environ.get("AWS_REGION", "us-east-1"),
             )
         else:
-            model = AnthropicModel(
-                model_id=self.model_id or os.environ.get("MODEL_ID", "claude-sonnet-4-20250514"),
-            )
+            model = AnthropicModel(model_id=model_id)
 
         agent = Agent(
             model=model,
@@ -110,5 +122,7 @@ class StrandsAdapter(AgentAdapter):
         if on_status:
             on_status("Running agent...")
 
-        result = agent(question)
+        # The agent call blocks for the whole run; keep it off the event loop
+        # so /health and job polling still answer while it works.
+        result = await asyncio.to_thread(agent, question)
         return str(result)
