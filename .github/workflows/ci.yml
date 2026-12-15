@@ -6,18 +6,24 @@ on:
   pull_request:
     branches: [main]
 
+permissions:
+  contents: read
+
 jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
 
       - name: Install dependencies
-        run: pip install -e ".[dev]"
+        run: pip install -e ".[dev]" ruff
+
+      - name: Lint (syntax errors and undefined names only)
+        run: ruff check --select E9,F63,F7,F82 src tests
 
       - name: Run unit tests
         run: python -m pytest tests/ -v -k "not test_clone_real_repo" --tb=short
@@ -25,20 +31,61 @@ jobs:
       - name: Run integration test (real arch-hub)
         run: python -m pytest tests/test_arch_hub.py::TestClone::test_clone_real_repo -v --tb=short
 
+  # Pull requests: build the image without pushing and check that the server answers /health.
+  docker-pr:
+    runs-on: ubuntu-latest
+    if: github.event_name == 'pull_request'
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: docker/setup-buildx-action@v4
+
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          push: false
+          load: true
+          platforms: linux/amd64
+          tags: askbox:pr
+          cache-from: type=gha
+
+      - name: Smoke test /health
+        run: |
+          docker run -d --name askbox -p 8082:8082 askbox:pr
+          for i in $(seq 1 30); do
+            if curl -fsS http://localhost:8082/health; then
+              docker rm -f askbox >/dev/null
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "askbox did not answer /health"
+          docker logs askbox
+          exit 1
+
   changes:
     runs-on: ubuntu-latest
     if: github.ref == 'refs/heads/main' && github.event_name == 'push'
     outputs:
       code: ${{ steps.filter.outputs.code }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
-          fetch-depth: 2
+          fetch-depth: 0
 
       - name: Check for code changes
         id: filter
+        env:
+          BEFORE: ${{ github.event.before }}
         run: |
-          FILES=$(git diff --name-only HEAD~1 HEAD)
+          # Diff every commit in the push, not just the last one. If the base is
+          # unknown (new branch, force push), treat it as a code change.
+          if [ -z "$BEFORE" ] || [ "$BEFORE" = "0000000000000000000000000000000000000000" ] \
+             || ! git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+            echo "code=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          FILES=$(git diff --name-only "$BEFORE" "$GITHUB_SHA")
           echo "Changed files:"
           echo "$FILES"
           CODE_CHANGED="false"
@@ -58,17 +105,17 @@ jobs:
       contents: read
       packages: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: docker/login-action@v3
+      - uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - uses: docker/setup-buildx-action@v3
+      - uses: docker/setup-buildx-action@v4
 
-      - uses: docker/build-push-action@v6
+      - uses: docker/build-push-action@v7
         with:
           context: .
           push: true
@@ -78,3 +125,15 @@ jobs:
             ghcr.io/reposwarm/askbox:${{ github.sha }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+  # Required status check. Tests must succeed; changes/docker jobs may be skipped.
+  ci:
+    name: CI
+    if: always()
+    needs: [test, docker-pr, changes, docker]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Gate
+        run: |
+          for r in "${{ needs.test.result }}"; do [ "$r" = success ] || exit 1; done
+          if ${{ contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') }}; then exit 1; fi

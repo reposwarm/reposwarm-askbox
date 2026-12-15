@@ -1,4 +1,4 @@
-"""Claude Agent SDK adapter — uses built-in Read/Glob/Grep tools."""
+"""Claude Agent SDK adapter — read-only built-in tools only (Read/Glob/Grep)."""
 
 import asyncio
 from claude_agent_sdk import query, ClaudeAgentOptions, AssistantMessage, ResultMessage
@@ -6,16 +6,50 @@ from claude_agent_sdk import query, ClaudeAgentOptions, AssistantMessage, Result
 from src.adapters import AgentAdapter
 
 
+READ_ONLY_TOOLS = ["Read", "Glob", "Grep"]
+DISALLOWED_TOOLS = [
+    "Bash",
+    "Write",
+    "Edit",
+    "MultiEdit",
+    "NotebookEdit",
+    "WebFetch",
+    "WebSearch",
+    "Task",
+]
+
+
 class ClaudeAgentAdapter(AgentAdapter):
     """Agent adapter using the Claude Agent SDK.
 
-    The SDK provides built-in file reading, glob, grep, and bash tools.
-    The agent explores the arch-hub directory autonomously — no custom tools needed.
+    The agent explores the arch-hub directory with read-only tools only.
+    `tools` limits which built-in tools exist at all (so Bash, Write, Edit,
+    WebFetch etc. are not offered to the model); `disallowed_tools` denies
+    them again as a second layer. No `bypassPermissions`. Settings files
+    (hooks) and MCP config in the hub are not loaded, since the hub is
+    cloned content and those files can run commands.
     """
 
     def __init__(self, model: str | None = None, max_turns: int = 50):
         self.model = model
         self.max_turns = max_turns
+
+    def build_options(self, arch_hub_path: str, system_prompt: str) -> ClaudeAgentOptions:
+        options = ClaudeAgentOptions(
+            tools=list(READ_ONLY_TOOLS),
+            allowed_tools=list(READ_ONLY_TOOLS),
+            disallowed_tools=list(DISALLOWED_TOOLS),
+            # Never load .claude settings (hooks, permissions) from the hub or the user.
+            setting_sources=[],
+            # Ignore .mcp.json in the hub and any user MCP config.
+            extra_args={"strict-mcp-config": None},
+            system_prompt=system_prompt,
+            cwd=arch_hub_path,
+            max_turns=self.max_turns,
+        )
+        if self.model:
+            options.model = self.model
+        return options
 
     async def ask(
         self,
@@ -24,15 +58,7 @@ class ClaudeAgentAdapter(AgentAdapter):
         system_prompt: str,
         on_status: callable = None,
     ) -> str:
-        options = ClaudeAgentOptions(
-            allowed_tools=["Read", "Glob", "Grep"],
-            permission_mode="bypassPermissions",
-            system_prompt=system_prompt,
-            cwd=arch_hub_path,
-            max_turns=self.max_turns,
-        )
-        if self.model:
-            options.model = self.model
+        options = self.build_options(arch_hub_path, system_prompt)
 
         result_text = ""
         tool_calls = 0
