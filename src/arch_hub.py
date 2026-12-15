@@ -1,11 +1,147 @@
 """Arch-hub management — clone, load, and index architecture files."""
 
-import json
 import os
 import re
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
+from urllib.parse import urlsplit
+
+
+# ---------------------------------------------------------------------------
+# Git: one clone/update helper for the CLI, the server and ArchHub.
+#
+# GITHUB_TOKEN is offered only to https://github.com, through a credential
+# helper set for that one origin in the child's environment
+# (GIT_CONFIG_COUNT/KEY/VALUE). The token is never in argv, in the URL, in
+# .git/config, in global git config, or in an error message.
+# ---------------------------------------------------------------------------
+_HOST_RE = re.compile(r"^[a-z0-9.-]+$")
+# A plain branch name: no leading "-", no "..", "//", "@{", spaces or control characters.
+_BRANCH_RE = re.compile(r"^(?!-)(?!.*\.\.)(?!.*//)(?!.*@\{)[A-Za-z0-9._/@+-]+$")
+_ENV_USER = "ASKBOX_GIT_USERNAME"
+_ENV_PASS = "ASKBOX_GIT_PASSWORD"
+_HELPER = (
+    '!f() { test "$1" = get || exit 0; '
+    f'printf "username=%s\\npassword=%s\\n" "${_ENV_USER}" "${_ENV_PASS}"; }}; f'
+)
+GIT_TIMEOUT_SECONDS = int(os.environ.get("ARCH_HUB_GIT_TIMEOUT_SECONDS", "300"))
+
+
+class HubError(Exception):
+    """A clone or update failed, or its URL/branch was refused. Never carries a secret."""
+
+
+def validate_hub_url(url: str) -> str:
+    """Return the URL if it is https://host/path with no credentials, else raise HubError.
+
+    The URL itself is never echoed back, since a bad one may hold a secret.
+    """
+    bad = HubError("arch-hub URL must be https://<host>/<path> without credentials, query or fragment")
+    if not url or any(c.isspace() or ord(c) < 32 or c == "\\" for c in url):
+        raise bad
+    try:
+        parts = urlsplit(url)
+        host = parts.hostname
+        parts.port  # raises ValueError on a bad port
+    except ValueError:
+        raise bad from None
+    if (
+        parts.scheme != "https"
+        or not host
+        or not _HOST_RE.match(host)
+        or "@" in parts.netloc
+        or parts.query
+        or parts.fragment
+        or not parts.path.strip("/")
+    ):
+        raise bad
+    return url
+
+
+def validate_branch(branch: str) -> str:
+    """Return the branch if it is a plain branch name, else raise HubError."""
+    if (
+        not branch
+        or not _BRANCH_RE.match(branch)
+        or branch.endswith((".", "/", ".lock"))
+        or branch.startswith("/")
+        or "/." in branch
+    ):
+        raise HubError("arch-hub branch must be a plain branch name")
+    return branch
+
+
+def _git_env(url: str) -> dict[str, str]:
+    """Environment for one git command against url (already validated)."""
+    env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
+    # Our helper reads only _ENV_PASS, so no git child (or a user's gh helper) gets the raw token vars.
+    for k in (_ENV_USER, _ENV_PASS, "GITHUB_TOKEN", "GH_TOKEN"):
+        env.pop(k, None)
+    token = os.environ.get("GITHUB_TOKEN", "")
+    parts = urlsplit(url)
+    if token and parts.hostname and parts.hostname.rstrip(".") == "github.com":
+        origin = f"https://{parts.hostname}" + (f":{parts.port}" if parts.port else "")
+        key = f"credential.{origin}.helper"
+        base = int(os.environ.get("GIT_CONFIG_COUNT") or 0)
+        # An empty helper first drops any helper from the user's config for this
+        # origin, so the token is not handed to (or stored by) those helpers.
+        env.update({
+            f"GIT_CONFIG_KEY_{base}": key, f"GIT_CONFIG_VALUE_{base}": "",
+            f"GIT_CONFIG_KEY_{base + 1}": key, f"GIT_CONFIG_VALUE_{base + 1}": _HELPER,
+            "GIT_CONFIG_COUNT": str(base + 2),
+            _ENV_USER: "x-access-token",
+            _ENV_PASS: token,
+        })
+    return env
+
+
+def _redact(text: str) -> str:
+    token = os.environ.get("GITHUB_TOKEN", "")
+    return text.replace(token, "***") if token else text
+
+
+def _git(args: list[str], url: str) -> None:
+    """Run one git command; raise HubError (no argv, secrets redacted) on failure."""
+    name = args[2] if args[0] == "-C" else args[0]
+    try:
+        subprocess.run(
+            ["git", *args], env=_git_env(url),
+            capture_output=True, text=True, check=True, timeout=GIT_TIMEOUT_SECONDS,
+        )
+    except subprocess.TimeoutExpired:
+        raise HubError(f"git {name} timed out after {GIT_TIMEOUT_SECONDS}s") from None
+    except subprocess.CalledProcessError as e:
+        detail = _redact((e.stderr or "").strip())[-500:]
+        raise HubError(f"git {name} failed (exit {e.returncode}): {detail}") from None
+
+
+def clone_arch_hub(url: str, path: str, branch: str = "main") -> None:
+    """Clone the arch-hub into path, or bring an existing clone to url@branch.
+
+    An existing clone fetches the branch from url (with the same credentials as
+    a clone), and only then is origin set to url and the tree hard-reset, so a
+    changed URL or branch, a force-push or a private hub all work, and a failed
+    fetch leaves the clone as it was.
+    """
+    url = validate_hub_url(url)
+    branch = validate_branch(branch)
+    target = Path(path)
+    if (target / ".git").exists():
+        t = str(target)
+        _git(["-C", t, "fetch", "--depth", "1", "--no-tags", url,
+              f"+refs/heads/{branch}:refs/remotes/origin/{branch}"], url)
+        _git(["-C", t, "remote", "set-url", "origin", url], url)
+        _git(["-C", t, "reset", "--hard", "-q", f"refs/remotes/origin/{branch}", "--"], url)
+    else:
+        target.mkdir(parents=True, exist_ok=True)
+        _git(["clone", "--depth", "1", "--no-tags", "--single-branch", "--branch", branch,
+              "--", url, str(target)], url)
+
+
+def arch_files(path: str | Path) -> list[Path]:
+    """The hub's .arch.md files: top level only, as the loader and /health both count them."""
+    return sorted(Path(path).glob("*.arch.md"))
 
 
 @dataclass
@@ -28,39 +164,13 @@ class ArchHub:
         self._loaded = False
 
     def clone(self, url: str, branch: str = "main") -> None:
-        """Clone (or pull) the arch-hub repo."""
-        # Inject GitHub token if available (for private repos)
-        auth_url = self._inject_auth(url)
-
-        if (self.path / ".git").exists():
-            subprocess.run(
-                ["git", "-C", str(self.path), "pull", "--ff-only"],
-                capture_output=True, text=True, check=True
-            )
-        else:
-            self.path.mkdir(parents=True, exist_ok=True)
-            subprocess.run(
-                ["git", "clone", "--depth", "1", "-b", branch, auth_url, str(self.path)],
-                capture_output=True, text=True, check=True
-            )
-            # Strip credentials from stored remote URL
-            subprocess.run(
-                ["git", "-C", str(self.path), "remote", "set-url", "origin", url],
-                capture_output=True, text=True
-            )
-
-    @staticmethod
-    def _inject_auth(url: str) -> str:
-        """Inject GITHUB_TOKEN into URL for private repo access."""
-        token = os.environ.get("GITHUB_TOKEN", "")
-        if token and "github.com" in url and "x-access-token" not in url:
-            return url.replace("https://", f"https://x-access-token:{token}@")
-        return url
+        """Clone (or update) the arch-hub repo."""
+        clone_arch_hub(url, str(self.path), branch)
 
     def load(self, repos_filter: list[str] | None = None) -> None:
         """Load and index all .arch.md files."""
         self.repos = {}
-        for f in sorted(self.path.glob("*.arch.md")):
+        for f in arch_files(self.path):
             name = f.stem.removesuffix(".arch")
             if repos_filter and name not in repos_filter:
                 continue

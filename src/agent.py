@@ -4,12 +4,14 @@ import argparse
 import asyncio
 import json
 import os
-import subprocess
 import sys
 import time
 from pathlib import Path
 
 from src.adapters import AgentAdapter
+from src.arch_hub import clone_arch_hub  # noqa: F401  (re-exported for src.server)
+
+ADAPTERS = ("claude-agent-sdk", "strands")
 
 
 SYSTEM_PROMPT = """You are an expert software architect analyzing a portfolio of repositories.
@@ -43,40 +45,12 @@ Write your answer as clear, well-structured markdown. Include:
 """
 
 
-def clone_arch_hub(url: str, path: str, branch: str = "main") -> None:
-    """Clone or pull the arch-hub repository."""
-    target = Path(path)
-    # Inject GitHub token for private repos
-    auth_url = _inject_git_auth(url)
-
-    if (target / ".git").exists():
-        subprocess.run(
-            ["git", "-C", str(target), "pull", "--ff-only"],
-            capture_output=True, text=True, check=True,
-        )
-    else:
-        target.mkdir(parents=True, exist_ok=True)
-        subprocess.run(
-            ["git", "clone", "--depth", "1", "-b", branch, auth_url, str(target)],
-            capture_output=True, text=True, check=True,
-        )
-        # Strip credentials from stored remote URL
-        subprocess.run(
-            ["git", "-C", str(target), "remote", "set-url", "origin", url],
-            capture_output=True, text=True,
-        )
-
-
-def _inject_git_auth(url: str) -> str:
-    """Inject GITHUB_TOKEN into URL for private repo access."""
-    token = os.environ.get("GITHUB_TOKEN", "")
-    if token and "github.com" in url and "x-access-token" not in url:
-        return url.replace("https://", f"https://x-access-token:{token}@")
-    return url
-
-
 def get_adapter(adapter_name: str, model: str | None = None) -> AgentAdapter:
-    """Factory function to create the appropriate agent adapter."""
+    """Factory function to create the appropriate agent adapter.
+
+    A blank model counts as unset, so both adapters fall back to their default.
+    """
+    model = (model or "").strip() or None
     if adapter_name == "claude-agent-sdk":
         from src.adapters.claude_agent import ClaudeAgentAdapter
         return ClaudeAgentAdapter(model=model)
@@ -148,7 +122,7 @@ def main():
     parser.add_argument("--arch-hub-branch", default="main", help="Branch to clone")
     parser.add_argument("--arch-hub-path", default="/tmp/arch-hub", help="Local clone path")
     parser.add_argument("--output-dir", default="/output", help="Output directory")
-    parser.add_argument("--adapter", default="claude-agent-sdk", choices=["claude-agent-sdk", "strands"],
+    parser.add_argument("--adapter", default="claude-agent-sdk", choices=list(ADAPTERS),
                         help="Agent adapter to use (default: claude-agent-sdk)")
     parser.add_argument("--model", help="Model ID override")
     args = parser.parse_args()

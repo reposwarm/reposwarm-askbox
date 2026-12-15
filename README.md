@@ -101,8 +101,11 @@ docker run --rm \
 | Variable | Required | Description |
 |----------|----------|-------------|
 | `QUESTION` | Yes | The architecture question to answer |
-| `ARCH_HUB_URL` | Yes | Git URL of the arch-hub repository |
+| `ARCH_HUB_URL` | Yes | `https://` URL of the arch-hub repository, with no credentials in it (http, ssh, `file://` and local paths are refused) |
 | `ARCH_HUB_BRANCH` | No | Branch to clone (default: `main`) |
+| `GITHUB_TOKEN` | No | Token for a private hub. Offered to git only for `https://github.com`, through a credential helper in git's environment; never put in the URL, argv, `.git/config` or logs |
+| `ARCH_HUB_ALLOWED_URLS` | No | Comma-separated hub URLs that `POST /arch-hub/refresh?url=` may switch to. Default: none, only `ARCH_HUB_URL` |
+| `ARCH_HUB_ALLOWED_BRANCHES` | No | Comma-separated branches that `POST /arch-hub/refresh?branch=` may switch to. Default: none, only `ARCH_HUB_BRANCH` |
 | **Anthropic API** | | |
 | `ANTHROPIC_API_KEY` | * | Anthropic API key (from platform.claude.com) |
 | **Amazon Bedrock** | | |
@@ -119,6 +122,14 @@ docker run --rm \
 | **Options** | | |
 | `ASKBOX_ADAPTER` | No | Agent adapter: `claude-agent-sdk` (default) or `strands` |
 | `MODEL_ID` | No | Override model. Default: the Claude Agent SDK's own default; for `strands`, `us.anthropic.claude-sonnet-5-5` on Bedrock, `claude-sonnet-5-5` on the Anthropic API |
+| `ASKBOX_ALLOWED_MODELS` | No | Comma-separated extra models a `POST /ask` request may pick. Always allowed: `MODEL_ID`, `ANTHROPIC_MODEL`, and the current RepoSwarm models (`src/models.py`): aliases `sonnet`, `opus`, `haiku`, `fable`, `sonnet-4.6`, `opus-4.6`, or their IDs in the active mode's form (`us.anthropic.*` on Bedrock, plain `claude-*` otherwise) |
+| `ASKBOX_MAX_ANSWER_CHARS` | No | Longest answer kept per job; longer answers are cut (default: `100000`). Questions are limited to 20000 characters |
+| `ASKBOX_MAX_PENDING_JOBS` | No | Questions waiting or running before `POST /ask` answers 429 (default: `20`) |
+| `ASKBOX_JOB_TIMEOUT_SECONDS` | No | Deadline for one question; past it the job fails and the next one starts (default: `900`) |
+| `ASKBOX_JOB_TTL_SECONDS` | No | How long a finished job is kept (default: `3600`) |
+| `ASKBOX_MAX_STORED_JOBS` | No | Most jobs kept in memory; the oldest finished ones go first (default: `200`) |
+| `MODEL_READ_TIMEOUT_SECONDS` | No | Strands adapter: read timeout of one model call (default: `120`) |
+| `ARCH_HUB_GIT_TIMEOUT_SECONDS` | No | Timeout of one git command (default: `300`) |
 | `MAX_TOOL_CALLS` | No | Max agent tool invocations (default: 50) |
 | `OUTPUT_DIR` | No | Where to write answer (default: `/output`) |
 | `STATUS_FILE` | No | Write progress updates to this file |
