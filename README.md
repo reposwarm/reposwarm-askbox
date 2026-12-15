@@ -120,7 +120,7 @@ docker run --rm \
 | `ANTHROPIC_BASE_URL` | * | LiteLLM proxy URL |
 | `LITELLM_API_KEY` | * | LiteLLM API key |
 | **Options** | | |
-| `ASKBOX_ADAPTER` | No | Agent adapter: `claude-agent-sdk` (default) or `strands` |
+| `ASKBOX_ADAPTER` | No | Agent adapter: `claude-agent-sdk` (default) or `strands`. A `POST /ask` request may also send `claude-agent`, which means `claude-agent-sdk` |
 | `MODEL_ID` | No | Override model. Default: the Claude Agent SDK's own default; for `strands`, `us.anthropic.claude-sonnet-5-5` on Bedrock, `claude-sonnet-5-5` on the Anthropic API |
 | `ASKBOX_ALLOWED_MODELS` | No | Comma-separated extra models a `POST /ask` request may pick. Always allowed: `MODEL_ID`, `ANTHROPIC_MODEL`, and the current RepoSwarm models (`src/models.py`): aliases `sonnet`, `opus`, `haiku`, `fable`, `sonnet-4.6`, `opus-4.6`, or their IDs in the active mode's form (`us.anthropic.*` on Bedrock, plain `claude-*` otherwise) |
 | `ASKBOX_MAX_ANSWER_CHARS` | No | Longest answer kept per job; longer answers are cut (default: `100000`). Questions are limited to 20000 characters |
@@ -131,7 +131,7 @@ docker run --rm \
 | `MODEL_READ_TIMEOUT_SECONDS` | No | Strands adapter: read timeout of one model call (default: `120`) |
 | `ARCH_HUB_GIT_TIMEOUT_SECONDS` | No | Timeout of one git command (default: `300`) |
 | `MAX_TOOL_CALLS` | No | Max agent tool invocations (default: 50) |
-| `OUTPUT_DIR` | No | Where to write answer (default: `/output`) |
+| `OUTPUT_DIR` | No | Where to write answers. Default: `~/.askbox/output`; the Docker image sets `/output`. A relative path is taken from the start directory. Askbox checks at start that it can write there and exits with an error naming the directory if it cannot |
 | `STATUS_FILE` | No | Write progress updates to this file |
 | `REPOS_FILTER` | No | Comma-separated list of repos to scope the question to |
 | `IS_SANDBOX` | No | Set to `1` for root/Docker — already set in image |
@@ -156,7 +156,9 @@ Custom tools:
 
 ## Output
 
-The agent writes its answer to `/output/answer.md` (or `$OUTPUT_DIR/answer.md`). Progress updates go to `$STATUS_FILE` if set, otherwise stdout.
+One-shot mode (`python -m src.agent`) writes its answer to `$OUTPUT_DIR/answer.md` (`/output/answer.md` in the Docker image). Server mode writes each answer to `$OUTPUT_DIR/<job id>.md`. Progress updates go to `$STATUS_FILE` if set, otherwise stdout.
+
+Each job from `GET /ask` and `GET /ask/{id}` has a `model` field: the model asked for (or `MODEL_ID`) while it waits, and the model that answered once it is done. With no model set, the Claude Agent SDK adapter reports the name the Claude CLI gives for its own default (for example `claude-opus-5-5`); the Strands adapter reports its default ID.
 
 ## Integration with RepoSwarm
 

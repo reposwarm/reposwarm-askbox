@@ -108,6 +108,7 @@ class StrandsAdapter(AgentAdapter):
         # Determine model
         use_bedrock = os.environ.get("CLAUDE_CODE_USE_BEDROCK") == "1"
         model_id = resolve_model_id(self.model_id, use_bedrock)
+        self.model_used = model_id
         if use_bedrock:
             model = BedrockModel(
                 model_id=model_id,
