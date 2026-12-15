@@ -12,7 +12,9 @@ from typing import Annotated, Literal
 from fastapi import FastAPI, HTTPException, Query
 from pydantic import BaseModel, Field
 
-from src.agent import clone_arch_hub, get_adapter, SYSTEM_PROMPT
+from src.agent import (
+    OutputDirError, SYSTEM_PROMPT, check_output_dir, clone_arch_hub, default_output_dir, get_adapter,
+)
 from src.arch_hub import HubError, arch_files, validate_hub_url
 from src.models import ModelNotAllowed, resolve_request_model
 
@@ -25,7 +27,7 @@ ARCH_HUB_BRANCH = os.environ.get("ARCH_HUB_BRANCH", "main")
 ARCH_HUB_PATH = os.environ.get("ARCH_HUB_PATH", "/tmp/arch-hub")
 DEFAULT_ADAPTER = os.environ.get("ASKBOX_ADAPTER", "claude-agent-sdk")
 DEFAULT_MODEL = os.environ.get("MODEL_ID", "").strip() or None
-OUTPUT_DIR = os.environ.get("OUTPUT_DIR", "/output")
+OUTPUT_DIR = default_output_dir()  # made absolute and checked at start (lifespan)
 PORT = int(os.environ.get("ASKBOX_PORT", "8082"))
 
 
@@ -69,7 +71,8 @@ class AskStatus(str, Enum):
 
 class AskRequest(BaseModel):
     question: str = Field(..., min_length=1, max_length=MAX_QUESTION_CHARS)
-    adapter: Literal["claude-agent-sdk", "strands"] | None = None
+    # "claude-agent" is what ask-cli's --adapter help names; it means claude-agent-sdk.
+    adapter: Literal["claude-agent-sdk", "claude-agent", "strands"] | None = None
     model: str | None = Field(None, max_length=200)
     repos: list[Annotated[str, Field(max_length=200)]] | None = Field(
         None, max_length=MAX_REPOS, description="Filter to specific repos (not yet implemented)")
@@ -80,6 +83,9 @@ class AskJob(BaseModel):
     question: str
     status: AskStatus
     adapter: str
+    # The model asked for (or the configured default); once the agent has
+    # answered, the model it really used.
+    model: str | None = None
     answer: str | None = None
     error: str | None = None
     created_at: float
@@ -139,8 +145,16 @@ def _count_arch_files() -> int:
 # ---------------------------------------------------------------------------
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    global arch_hub_ready, arch_hub_repo_count, start_time
+    global arch_hub_ready, arch_hub_repo_count, start_time, OUTPUT_DIR
     start_time = time.time()
+
+    # Fail at start, not after a question's model work, if answers cannot be saved.
+    try:
+        OUTPUT_DIR = str(check_output_dir(OUTPUT_DIR))
+    except OutputDirError as e:
+        print(f"[askbox] ERROR: {e}", flush=True)
+        raise
+    print(f"[askbox] Answers are saved to {OUTPUT_DIR}", flush=True)
 
     if ARCH_HUB_URL:
         try:
@@ -217,11 +231,14 @@ async def ask(req: AskRequest):
 
     job_id = str(uuid.uuid4())[:8]
     adapter_name = req.adapter or DEFAULT_ADAPTER
+    if adapter_name == "claude-agent":
+        adapter_name = "claude-agent-sdk"
     job = AskJob(
         id=job_id,
         question=req.question,
         status=AskStatus.queued,
         adapter=adapter_name,
+        model=model or DEFAULT_MODEL,
         created_at=time.time(),
     )
     jobs[job_id] = job
@@ -288,6 +305,7 @@ async def _run_job(job: AskJob, model_override: str | None = None):
     async with question_lock:
         job.status = AskStatus.running
         job.started_at = time.time()
+        adapter = None
 
         try:
             model = model_override or DEFAULT_MODEL
@@ -315,10 +333,14 @@ async def _run_job(job: AskJob, model_override: str | None = None):
             job.status = AskStatus.completed
             job.completed_at = time.time()
 
-            # Write to output dir
-            output_path = Path(OUTPUT_DIR)
-            output_path.mkdir(parents=True, exist_ok=True)
-            (output_path / f"{job.id}.md").write_text(answer, encoding="utf-8")
+            # Save a copy to the output dir. The answer is already in the job,
+            # so a failed save is logged and does not fail the job.
+            try:
+                output_path = Path(OUTPUT_DIR)
+                output_path.mkdir(parents=True, exist_ok=True)
+                (output_path / f"{job.id}.md").write_text(answer, encoding="utf-8")
+            except OSError as e:
+                print(f"[askbox] WARNING: job {job.id} answer not saved to {OUTPUT_DIR}: {e}", flush=True)
 
             elapsed = round(job.completed_at - job.started_at, 1)
             print(f"[askbox] Job {job.id} completed: {len(answer)} chars, {job.tool_calls} tool calls, {elapsed}s", flush=True)
@@ -333,6 +355,8 @@ async def _run_job(job: AskJob, model_override: str | None = None):
             job.error = _clip(str(e), MAX_ERROR_CHARS)
             job.completed_at = time.time()
             print(f"[askbox] Job {job.id} failed: {job.error}", flush=True)
+        finally:
+            job.model = getattr(adapter, "model_used", None) or job.model
 
 
 # ---------------------------------------------------------------------------

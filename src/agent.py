@@ -5,6 +5,7 @@ import asyncio
 import json
 import os
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -12,6 +13,35 @@ from src.adapters import AgentAdapter
 from src.arch_hub import clone_arch_hub  # noqa: F401  (re-exported for src.server)
 
 ADAPTERS = ("claude-agent-sdk", "strands")
+
+
+class OutputDirError(RuntimeError):
+    pass
+
+
+def default_output_dir() -> str:
+    """OUTPUT_DIR, else ~/.askbox/output. An empty or blank OUTPUT_DIR counts as unset."""
+    return os.environ.get("OUTPUT_DIR", "").strip() or str(Path.home() / ".askbox" / "output")
+
+
+def check_output_dir(path: str) -> Path:
+    """Create `path` and prove a file can be written there; return it as an absolute path.
+
+    A relative path is taken from the current directory; `~` is expanded.
+    Raises OutputDirError naming the path, so a bad OUTPUT_DIR fails at start,
+    not after a question's model work is done.
+    """
+    out = Path(path).expanduser().resolve()
+    try:
+        out.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(dir=out, prefix=".askbox-write-check-"):
+            pass
+    except OSError as e:
+        raise OutputDirError(
+            f"output directory {str(out)!r} is not writable ({e.strerror or e}). "
+            "Set OUTPUT_DIR to a directory this user can write."
+        ) from e
+    return out
 
 
 SYSTEM_PROMPT = """You are an expert software architect analyzing a portfolio of repositories.
@@ -76,12 +106,13 @@ async def run_question(
     arch_hub_url: str,
     arch_hub_branch: str = "main",
     arch_hub_path: str = "/tmp/arch-hub",
-    output_dir: str = "/output",
+    output_dir: str | None = None,
     status_file: str | None = None,
     adapter_name: str = "claude-agent-sdk",
     model: str | None = None,
 ) -> str:
     """Run a question against the arch-hub and return the answer."""
+    output_path = check_output_dir(output_dir or default_output_dir())
 
     # Step 1: Clone arch-hub
     write_status("Cloning arch-hub...", status_file)
@@ -104,8 +135,6 @@ async def run_question(
     )
 
     # Step 4: Write output
-    output_path = Path(output_dir)
-    output_path.mkdir(parents=True, exist_ok=True)
     answer_file = output_path / "answer.md"
     answer_file.write_text(answer, encoding="utf-8")
 
@@ -119,11 +148,11 @@ def main():
     parser = argparse.ArgumentParser(description="RepoSwarm Askbox — query architecture docs with AI")
     parser.add_argument("--question", "-q", help="Question to ask")
     parser.add_argument("--arch-hub-url", help="Git URL of arch-hub repo")
-    parser.add_argument("--arch-hub-branch", default="main", help="Branch to clone")
-    parser.add_argument("--arch-hub-path", default="/tmp/arch-hub", help="Local clone path")
-    parser.add_argument("--output-dir", default="/output", help="Output directory")
-    parser.add_argument("--adapter", default="claude-agent-sdk", choices=list(ADAPTERS),
-                        help="Agent adapter to use (default: claude-agent-sdk)")
+    parser.add_argument("--arch-hub-branch", help="Branch to clone (default: $ARCH_HUB_BRANCH or main)")
+    parser.add_argument("--arch-hub-path", help="Local clone path (default: $ARCH_HUB_PATH or /tmp/arch-hub)")
+    parser.add_argument("--output-dir", help="Output directory (default: $OUTPUT_DIR or ~/.askbox/output)")
+    parser.add_argument("--adapter", choices=list(ADAPTERS),
+                        help="Agent adapter to use (default: $ASKBOX_ADAPTER or claude-agent-sdk)")
     parser.add_argument("--model", help="Model ID override")
     args = parser.parse_args()
 
@@ -131,7 +160,7 @@ def main():
     arch_hub_url = args.arch_hub_url or os.environ.get("ARCH_HUB_URL")
     arch_hub_branch = args.arch_hub_branch or os.environ.get("ARCH_HUB_BRANCH", "main")
     arch_hub_path = args.arch_hub_path or os.environ.get("ARCH_HUB_PATH", "/tmp/arch-hub")
-    output_dir = args.output_dir or os.environ.get("OUTPUT_DIR", "/output")
+    output_dir = args.output_dir or default_output_dir()
     status_file = os.environ.get("STATUS_FILE")
     adapter_name = args.adapter or os.environ.get("ASKBOX_ADAPTER", "claude-agent-sdk")
     model = args.model or os.environ.get("MODEL_ID")

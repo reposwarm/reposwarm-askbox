@@ -65,6 +65,11 @@ class ClaudeAgentAdapter(AgentAdapter):
 
         async for message in query(prompt=question, options=options):
             if isinstance(message, AssistantMessage):
+                # With no model set, the CLI picks its own default: record the
+                # model it reports. A set model is kept as given (the CLI reports
+                # the plain name, e.g. claude-haiku-5-5 for a Bedrock ID).
+                if not self.model and getattr(message, "model", None):
+                    self.model_used = message.model
                 for block in message.content:
                     if hasattr(block, "name"):
                         tool_calls += 1
@@ -72,6 +77,8 @@ class ClaudeAgentAdapter(AgentAdapter):
                             on_status(f"Tool: {block.name} (call #{tool_calls})")
             elif isinstance(message, ResultMessage):
                 result_text = message.result if hasattr(message, "result") else ""
+
+        self.model_used = self.model or self.model_used
 
         if not result_text:
             return "Error: Agent completed without producing a result."

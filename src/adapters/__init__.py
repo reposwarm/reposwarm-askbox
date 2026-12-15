@@ -6,6 +6,9 @@ from abc import ABC, abstractmethod
 class AgentAdapter(ABC):
     """Interface for agent backends that answer questions about arch files."""
 
+    # The model that answered, set by ask() once known (None until then).
+    model_used: str | None = None
+
     @abstractmethod
     async def ask(
         self,
