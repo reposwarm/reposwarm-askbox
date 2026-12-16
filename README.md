@@ -37,11 +37,13 @@ The container is designed to run anywhere:
 
 Same image everywhere. No vendor lock-in.
 
-> **Note:** The Claude Agent SDK adapter offers the model only the `Read`, `Glob` and `Grep` tools: no shell, write or web tools. It does not load `.claude` settings (hooks) or `.mcp.json` servers from the arch-hub or from the user's home, so hub files cannot start commands. `Read` and `Grep` are not yet limited to the arch-hub folder: they can read any file the container user can read.
+> **Note:** The Claude Agent SDK adapter offers the model only the `Read`, `Glob` and `Grep` tools: no shell, write or web tools. It does not load `.claude` settings (hooks) or `.mcp.json` servers from the arch-hub or from the user's home, so hub files cannot start commands. A PreToolUse hook (`src/hub_fence.py`) checks every tool call before it runs: `Read`, `Glob` and `Grep` may only name paths that resolve (after `..`, `~` and symlinks) to the arch-hub folder; `Glob`/`Grep` are refused while the searched folder holds a symlink pointing out; any other tool is refused. The Strands adapter reads only top-level `*.arch.md` files that resolve inside the hub.
 
 ## Quick Start (standalone)
 
 Run a question directly against the sample arch-hub:
+
+The image runs as the non-root user `app` (uid 1000, home `/home/app`). It writes only to `/output`, `/tmp/arch-hub` and its home. A bind-mounted `output` folder must be writable by uid 1000: create it first (`mkdir -p output`; on a host where your uid is not 1000, also `sudo chown 1000:1000 output`).
 
 ```bash
 # Build the image locally
@@ -134,7 +136,6 @@ docker run --rm \
 | `OUTPUT_DIR` | No | Where to write answers. Default: `~/.askbox/output`; the Docker image sets `/output`. A relative path is taken from the start directory. Askbox checks at start that it can write there and exits with an error naming the directory if it cannot |
 | `STATUS_FILE` | No | Write progress updates to this file |
 | `REPOS_FILTER` | No | Comma-separated list of repos to scope the question to |
-| `IS_SANDBOX` | No | Set to `1` for root/Docker — already set in image |
 
 \* At least one LLM provider must be configured. For Bedrock, the simplest option is `AWS_BEARER_TOKEN_BEDROCK` (get one from the [Bedrock console](https://console.aws.amazon.com/bedrock/) → API keys). For EC2/ECS with an IAM role, just set `CLAUDE_CODE_USE_BEDROCK=1` and `AWS_REGION`.
 
@@ -175,11 +176,14 @@ The askbox doesn't know or care about the RepoSwarm API — it's just a containe
 ## Development
 
 ```bash
-# Install dependencies
-pip install -e ".[dev]"
+# Install the versions pinned in uv.lock (same as CI)
+uv sync --frozen --extra dev --no-install-project
 
 # Run tests
-pytest
+uv run --frozen --no-sync python -m pytest tests/
+
+# After changing dependencies in pyproject.toml, refresh and commit uv.lock
+uv lock
 
 # Run locally without Docker
 python -m src.agent --question "What patterns do the repos share?" \

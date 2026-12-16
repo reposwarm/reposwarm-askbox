@@ -19,17 +19,23 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Install dependencies
-        run: pip install -e ".[dev]" ruff
+      - name: Install uv
+        run: pip install uv==0.13.13
+
+      - name: Check uv.lock matches pyproject.toml
+        run: uv lock --check
+
+      - name: Install dependencies from uv.lock
+        run: uv sync --frozen --extra dev --no-install-project
 
       - name: Lint (syntax errors and undefined names only)
-        run: ruff check --select E9,F63,F7,F82 src tests
+        run: uv run --frozen --no-sync ruff check --select E9,F63,F7,F82 src tests
 
       - name: Run unit tests
-        run: python -m pytest tests/ -v -k "not test_clone_real_repo" --tb=short
+        run: uv run --frozen --no-sync python -m pytest tests/ -v -k "not test_clone_real_repo" --tb=short
 
       - name: Run integration test (real arch-hub)
-        run: python -m pytest tests/test_arch_hub.py::TestClone::test_clone_real_repo -v --tb=short
+        run: uv run --frozen --no-sync python -m pytest tests/test_arch_hub.py::TestClone::test_clone_real_repo -v --tb=short
 
   # Pull requests: build the image without pushing and check that the server answers /health.
   docker-pr:
@@ -48,6 +54,13 @@ jobs:
           platforms: linux/amd64
           tags: askbox:pr
           cache-from: type=gha
+
+      - name: Image runs as non-root, without IS_SANDBOX, and its agent CLI starts
+        run: |
+          docker run --rm --entrypoint sh askbox:pr -c \
+            'set -e; id; test "$(id -u)" != 0; test -z "${IS_SANDBOX:-}"; touch /output/.w /tmp/arch-hub/.w "$HOME/.w"'
+          docker run --rm --entrypoint python3 askbox:pr -c \
+            'import os, subprocess, claude_agent_sdk as s; cli = os.path.join(os.path.dirname(s.__file__), "_bundled", "claude"); print(subprocess.run([cli, "--version"], capture_output=True, text=True, check=True, timeout=60).stdout)'
 
       - name: Smoke test /health
         run: |

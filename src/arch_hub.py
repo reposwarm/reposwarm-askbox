@@ -140,8 +140,16 @@ def clone_arch_hub(url: str, path: str, branch: str = "main") -> None:
 
 
 def arch_files(path: str | Path) -> list[Path]:
-    """The hub's .arch.md files: top level only, as the loader and /health both count them."""
-    return sorted(Path(path).glob("*.arch.md"))
+    """The hub's .arch.md files: top level only, as the loader and /health both count them.
+
+    A symlink is kept only when it resolves to a regular file inside the hub, so
+    a hub file cannot point the Strands tools at a file elsewhere on disk.
+    """
+    root = Path(path).resolve()
+    return sorted(
+        f for f in Path(path).glob("*.arch.md")
+        if f.resolve().is_relative_to(root) and f.resolve().is_file()
+    )
 
 
 @dataclass
