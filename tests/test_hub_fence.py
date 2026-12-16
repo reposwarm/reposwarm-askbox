@@ -123,6 +123,13 @@ def test_hub_path_that_is_a_symlink(layout):
     assert fence.check("Read", {"file_path": "a.arch.md"}) is None
     assert fence.check("Read", {"file_path": str(layout / "hublink" / ".." / "outside.txt")})
     assert fence.check("Glob", {"pattern": "*.md", "path": str(layout / "hublink")}) is None
+    # The CLI works in the real hub path and sends real absolute paths: those must pass too.
+    real = layout / "hub"
+    assert fence.check("Read", {"file_path": str(real / "a.arch.md")}) is None
+    assert fence.check("Read", {"file_path": str(real / "sub" / "b.md")}) is None
+    assert fence.check("Grep", {"pattern": "inside", "path": str(real)}) is None
+    assert fence.check("Glob", {"pattern": "*.md", "path": str(real)}) is None
+    assert fence.check("Glob", {"pattern": "*.md", "path": str(real / "sub")}) is None
 
 
 @pytest.mark.parametrize("tool_input", [
@@ -556,7 +563,8 @@ BEDROCK_ENV = {
 DIRECT_ENV = {"ANTHROPIC_API_KEY": "sk-ant-fake", "ANTHROPIC_BASE_URL": "http://127.0.0.1:1",
               "ANTHROPIC_MODEL": "claude-haiku-5-5", "ANTHROPIC_AUTH_TOKEN": "fake"}
 RUN_ENV = {"PATH": "/usr/bin", "HOME": "/home/app", "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8", "TZ": "UTC",
-           "SSL_CERT_FILE": "/c.pem", "HTTPS_PROXY": "http://p:3128", "NO_PROXY": "localhost"}
+           "SSL_CERT_FILE": "/c.pem", "HTTPS_PROXY": "http://p:3128", "NO_PROXY": "localhost",
+           "ALL_PROXY": "socks5://p:1080", "all_proxy": "socks5://p:1080", "NODE_USE_SYSTEM_CA": "1"}
 APP_SECRETS = {"GITHUB_TOKEN": "ghp_fake", "GH_TOKEN": "gho_fake", "ASKBOX_API_TOKEN": "x",
                "ARCH_HUB_URL": "https://github.com/a/b", "DATABASE_URL": "postgres://u:p@h/d",
                "SOME_SECRET": "s", "GIT_CONFIG_COUNT": "1", "PYTHONPATH": "/x", "NODE_OPTIONS": "--require /x"}

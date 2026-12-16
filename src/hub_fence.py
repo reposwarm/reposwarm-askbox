@@ -38,9 +38,10 @@ class HubFence:
         if _is_within(home, root):
             raise HubFenceError(f"arch-hub path {hub_path!r} must not be / or hold the home folder")
         self.root = root
-        # The hub path as the CLI gets it for its working folder: it resolves
-        # relative tool paths from this text, ".." first, and only then do
-        # symlinks apply (when the kernel opens the result).
+        # The hub path as the SDK passes it for the CLI's working folder. Relative
+        # tool paths are joined to it as text, ".." first, before symlinks apply.
+        # CLI 2.1.348 itself works in the real path (self.root) and sends real
+        # absolute paths, so a path may sit under either one (see target()).
         self.cwd = os.path.abspath(hub_path)
 
     def target(self, path: str) -> str | None:
@@ -54,6 +55,7 @@ class HubFence:
         if not _plain(path) or path.startswith("~"):
             return None
         lexical = os.path.normpath(os.path.join(self.cwd, path))
+        # Both halves are needed: a hub given as a symlink gets real absolute paths from the CLI.
         if not (_is_within(lexical, self.cwd) or _is_within(lexical, self.root)):
             return None
         try:
