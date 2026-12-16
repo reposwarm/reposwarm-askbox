@@ -575,8 +575,11 @@ def test_adapter_passes_cli_env(layout, monkeypatch):
     assert "AWS_CONTAINER_CREDENTIALS_RELATIVE_URI" not in opts.env
 
 
-def _child_cli_env():
-    """Env of this process's running claude CLI child, read from /proc."""
+def _child_cli_env(base_url):
+    """Env of this process's claude CLI child that talks to base_url, read from /proc.
+
+    Matching on the fake API URL skips a CLI child left over from an earlier test.
+    """
     me = str(os.getpid())
     for pid in filter(str.isdigit, os.listdir("/proc")):
         try:
@@ -586,7 +589,9 @@ def _child_cli_env():
                 cmd = f.read()
             if ppid == me and b"claude" in cmd:
                 with open(f"/proc/{pid}/environ", "rb") as f:
-                    return dict(e.split("=", 1) for e in f.read().decode().split("\0") if "=" in e)
+                    env = dict(e.split("=", 1) for e in f.read().decode().split("\0") if "=" in e)
+                if env.get("ANTHROPIC_BASE_URL") == base_url:
+                    return env
         except (OSError, IndexError):
             continue
     return None
@@ -598,7 +603,7 @@ def test_real_cli_env_has_model_auth_and_no_app_secrets(layout, monkeypatch):
     real_hook = HubFence.hook
 
     async def spy(self, input_data, tool_use_id, context):
-        seen.append(_child_cli_env())
+        seen.append(_child_cli_env(os.environ["ANTHROPIC_BASE_URL"]))
         return await real_hook(self, input_data, tool_use_id, context)
 
     monkeypatch.setattr(HubFence, "hook", spy)
