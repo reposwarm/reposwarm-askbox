@@ -175,6 +175,8 @@ The askbox doesn't know or care about the RepoSwarm API — it's just a containe
 
 ## Development
 
+Needs Python 3.12 or newer (the Docker image and CI use 3.12).
+
 ```bash
 # Install the versions pinned in uv.lock (same as CI)
 uv sync --frozen --extra dev --no-install-project

@@ -2,7 +2,7 @@
 name = "reposwarm-askbox"
 version = "0.2.0"
 description = "Docker-based ask agent for RepoSwarm — query your architecture docs with AI"
-requires-python = ">=3.11"
+requires-python = ">=3.12"
 license = "Apache-2.0"
 dependencies = [
     "strands-agents>=0.1.0",
