@@ -103,7 +103,10 @@ def _redact(text: str) -> str:
 
 def _git(args: list[str], url: str) -> None:
     """Run one git command; raise HubError (no argv, secrets redacted) on failure."""
-    name = args[2] if args[0] == "-C" else args[0]
+    i = 0
+    while args[i] in ("-C", "-c"):  # skip global options to name the git command
+        i += 2
+    name = args[i]
     try:
         subprocess.run(
             ["git", *args], env=_git_env(url),
@@ -132,16 +135,26 @@ def clone_arch_hub(url: str, path: str, branch: str = "main") -> None:
         _git(["-C", t, "fetch", "--depth", "1", "--no-tags", url,
               f"+refs/heads/{branch}:refs/remotes/origin/{branch}"], url)
         _git(["-C", t, "remote", "set-url", "origin", url], url)
-        _git(["-C", t, "reset", "--hard", "-q", f"refs/remotes/origin/{branch}", "--"], url)
+        _git(["-C", t, "-c", "core.symlinks=false", "reset", "--hard", "-q",
+              f"refs/remotes/origin/{branch}", "--"], url)
     else:
         target.mkdir(parents=True, exist_ok=True)
-        _git(["clone", "--depth", "1", "--no-tags", "--single-branch", "--branch", branch,
-              "--", url, str(target)], url)
+        # Symlinks in the hub are checked out as plain files holding the link text.
+        _git(["clone", "-c", "core.symlinks=false", "--depth", "1", "--no-tags", "--single-branch",
+              "--branch", branch, "--", url, str(target)], url)
 
 
 def arch_files(path: str | Path) -> list[Path]:
-    """The hub's .arch.md files: top level only, as the loader and /health both count them."""
-    return sorted(Path(path).glob("*.arch.md"))
+    """The hub's .arch.md files: top level only, as the loader and /health both count them.
+
+    A symlink is kept only when it resolves to a regular file inside the hub, so
+    a hub file cannot point the Strands tools at a file elsewhere on disk.
+    """
+    root = Path(path).resolve()
+    return sorted(
+        f for f in Path(path).glob("*.arch.md")
+        if f.resolve().is_relative_to(root) and f.resolve().is_file()
+    )
 
 
 @dataclass

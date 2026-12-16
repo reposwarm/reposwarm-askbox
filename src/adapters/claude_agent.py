@@ -1,9 +1,12 @@
 """Claude Agent SDK adapter — read-only built-in tools only (Read/Glob/Grep)."""
 
 import asyncio
-from claude_agent_sdk import query, ClaudeAgentOptions, AssistantMessage, ResultMessage
+import os
+
+from claude_agent_sdk import query, ClaudeAgentOptions, AssistantMessage, ResultMessage, HookMatcher
 
 from src.adapters import AgentAdapter
+from src.hub_fence import HubFence
 
 
 READ_ONLY_TOOLS = ["Read", "Glob", "Grep"]
@@ -18,6 +21,29 @@ DISALLOWED_TOOLS = [
     "Task",
 ]
 
+# Server env the agent CLI keeps: model access (direct API key or proxy;
+# Bedrock with keys, a profile, a Bedrock API key, ECS task-role or web-identity
+# credentials) and what a process needs to run (paths, locale, CA certs, proxy).
+CLI_ENV_PREFIXES = ("ANTHROPIC_", "CLAUDE_", "AWS_", "LC_", "XDG_")
+CLI_ENV_NAMES = frozenset({
+    "PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "TZ", "TMPDIR", "TERM",
+    "SSL_CERT_FILE", "SSL_CERT_DIR", "REQUESTS_CA_BUNDLE", "NODE_EXTRA_CA_CERTS",
+    "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "no_proxy", "all_proxy",
+    "NODE_USE_SYSTEM_CA",
+    "ECS_CONTAINER_METADATA_URI", "ECS_CONTAINER_METADATA_URI_V4",
+})
+
+
+def cli_env(environ=None) -> dict[str, str]:
+    """options.env that blanks every server variable the agent CLI does not need.
+
+    The SDK always starts the CLI with the whole server env and lets
+    options.env only override values, not remove names. So GITHUB_TOKEN,
+    GH_TOKEN and any other app secret reach the CLI as empty strings.
+    """
+    environ = os.environ if environ is None else environ
+    return {k: "" for k in environ if k not in CLI_ENV_NAMES and not k.startswith(CLI_ENV_PREFIXES)}
+
 
 class ClaudeAgentAdapter(AgentAdapter):
     """Agent adapter using the Claude Agent SDK.
@@ -27,7 +53,10 @@ class ClaudeAgentAdapter(AgentAdapter):
     WebFetch etc. are not offered to the model); `disallowed_tools` denies
     them again as a second layer. No `bypassPermissions`. Settings files
     (hooks) and MCP config in the hub are not loaded, since the hub is
-    cloned content and those files can run commands.
+    cloned content and those files can run commands. A PreToolUse hook
+    (src.hub_fence) refuses any Read/Glob/Grep call whose path resolves
+    outside the arch-hub folder, and any other tool; if the hook fails, the
+    call is blocked.
     """
 
     def __init__(self, model: str | None = None, max_turns: int = 50):
@@ -35,6 +64,7 @@ class ClaudeAgentAdapter(AgentAdapter):
         self.max_turns = max_turns
 
     def build_options(self, arch_hub_path: str, system_prompt: str) -> ClaudeAgentOptions:
+        fence = HubFence(arch_hub_path)
         options = ClaudeAgentOptions(
             tools=list(READ_ONLY_TOOLS),
             allowed_tools=list(READ_ONLY_TOOLS),
@@ -43,6 +73,10 @@ class ClaudeAgentAdapter(AgentAdapter):
             setting_sources=[],
             # Ignore .mcp.json in the hub and any user MCP config.
             extra_args={"strict-mcp-config": None},
+            # Only model-access and process variables keep their values (see cli_env).
+            env=cli_env(),
+            # Every tool call (no matcher) goes through the fence; a hook error blocks the call.
+            hooks={"PreToolUse": [HookMatcher(matcher=None, hooks=[fence.hook], on_failure="block")]},
             system_prompt=system_prompt,
             cwd=arch_hub_path,
             max_turns=self.max_turns,

@@ -307,3 +307,55 @@ def test_arch_files_is_top_level_only(tmp_path):
 def test_tools_module_removed():
     assert not (Path(arch_hub.__file__).parent / "tools").exists()
 
+
+
+def test_clone_and_refresh_check_out_symlinks_as_plain_files(local_remote, tmp_path):
+    """A hub link (here to an outside file) arrives as a plain file holding the link text."""
+    url, work = local_remote
+    outside = tmp_path / "outside.txt"
+    outside.write_text("outside-secret")
+    (work / "l1.arch.md").symlink_to(outside)
+    _git("add", ".", cwd=work)
+    _git("commit", "-qm", "link 1", cwd=work)
+    _git("push", "-q", url, "main", cwd=work)
+    hub = tmp_path / "hub"
+    clone_arch_hub(url, str(hub))
+    assert not (hub / "l1.arch.md").is_symlink()
+    assert (hub / "l1.arch.md").read_text() == str(outside)
+
+    # A link added later arrives through fetch + reset, also as a plain file.
+    (work / "l2.arch.md").symlink_to(outside)
+    _git("add", ".", cwd=work)
+    _git("commit", "-qm", "link 2", cwd=work)
+    _git("push", "-q", url, "main", cwd=work)
+    clone_arch_hub(url, str(hub))
+    assert not (hub / "l2.arch.md").is_symlink()
+    assert (hub / "l2.arch.md").read_text() == str(outside)
+
+
+def test_refresh_of_an_older_clone_sets_core_symlinks_false_on_reset(git_home, tmp_path, monkeypatch):
+    hub = tmp_path / "hub"
+    (hub / ".git").mkdir(parents=True)
+    calls = []
+    monkeypatch.setattr(arch_hub.subprocess, "run", _recording_run(calls))
+    clone_arch_hub("https://github.com/a/b.git", str(hub), "main")
+    reset = calls[2][0]
+    assert reset[reset.index("-c") + 1] == "core.symlinks=false"
+    assert reset.index("-c") < reset.index("reset")
+
+
+def test_git_error_names_the_command_after_global_options(git_home, tmp_path, monkeypatch):
+    hub = tmp_path / "hub"
+    (hub / ".git").mkdir(parents=True)
+    state = {"n": 0}
+
+    def run(cmd, **kw):
+        state["n"] += 1
+        if "reset" in cmd:
+            raise subprocess.CalledProcessError(1, cmd, stderr="boom")
+        return subprocess.CompletedProcess(cmd, 0, "", "")
+
+    monkeypatch.setattr(arch_hub.subprocess, "run", run)
+    with pytest.raises(HubError) as e:
+        clone_arch_hub("https://github.com/a/b.git", str(hub))
+    assert str(e.value).startswith("git reset failed (exit 1)")
