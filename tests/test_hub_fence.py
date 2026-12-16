@@ -407,3 +407,222 @@ def test_arch_files_skip_links_out_and_keep_links_in(layout):
 def test_arch_files_via_a_symlinked_hub(layout):
     (layout / "hublink").symlink_to(layout / "hub")
     assert sorted(p.name for p in arch_files(layout / "hublink")) == ["a.arch.md", "ü-ñ.arch.md"]
+
+
+# --- Round 2: in-hub links followed by "..", where the CLI resolves by text --------------
+
+@pytest.fixture
+def linked(layout):
+    """Links that stay inside the hub: a folder link, a deep one, one to the hub root, a chain."""
+    hub = layout / "hub"
+    (hub / "docs" / "d0" / "d1" / "d2").mkdir(parents=True)
+    (hub / "docs" / "d0" / "d.md").write_text("d\n")
+    os.symlink("docs/d0", hub / "lk")
+    os.symlink("docs/d0/d1/d2", hub / "deep")
+    os.symlink(".", hub / "rootlk")
+    os.symlink("docs/d0", hub / "c2")
+    os.symlink("c2", hub / "c1")
+    (layout / "outlink").symlink_to(hub)  # outside the hub, pointing in
+    return layout
+
+
+SEARCH_PATH_DENIED = [
+    "lk/../..",
+    "lk/../../outside.txt",
+    "{root}/hub/lk/../..",
+    "deep/../../../..",
+    "deep/../../../../..",
+    "rootlk/..",
+    "c1/../..",
+    "sub/..",  # stays inside, but any ".." is refused for Glob/Grep
+    "sub/../sub",
+    "..\\outside.txt",
+    "{root}/outlink",  # its real path is the hub, but as text it is outside
+]
+SEARCH_PATH_ALLOWED = ["lk", "lk/", "{root}/hub/lk", "deep", "rootlk", "c1", "docs/d0/d1"]
+
+
+@pytest.mark.parametrize("tool", ["Glob", "Grep"])
+@pytest.mark.parametrize("path", SEARCH_PATH_DENIED)
+def test_search_path_with_dotdot_or_outside_text_is_denied(linked, tool, path):
+    assert HubFence(str(linked / "hub")).check(tool, {"pattern": "*", "path": _fill(path, linked)})
+
+
+@pytest.mark.parametrize("tool", ["Glob", "Grep"])
+@pytest.mark.parametrize("path", SEARCH_PATH_ALLOWED)
+def test_search_path_through_inside_links_is_allowed(linked, tool, path):
+    assert HubFence(str(linked / "hub")).check(tool, {"pattern": "*", "path": _fill(path, linked)}) is None
+
+
+@pytest.mark.parametrize("path", [
+    "lk/../../outside.txt",
+    "{root}/hub/lk/../../outside.txt",
+    "c1/../../outside.txt",
+    "deep/../../../../outside.txt",
+    "rootlk/../outside.txt",
+    "{root}/outlink/a.arch.md",
+])
+def test_read_checks_text_and_real_path(linked, path):
+    assert HubFence(str(linked / "hub")).check("Read", {"file_path": _fill(path, linked)})
+
+
+@pytest.mark.parametrize("path", ["lk/../a.arch.md", "lk/d.md", "c1/d.md", "rootlk/a.arch.md", "deep/../d.md"])
+def test_read_through_inside_links_is_allowed(linked, path):
+    assert HubFence(str(linked / "hub")).check("Read", {"file_path": path}) is None
+
+
+def test_scan_runs_on_the_folder_really_searched(linked):
+    (linked / "hub" / "docs" / "d0" / "out").symlink_to(linked / "outdir")
+    fence = HubFence(str(linked / "hub"))
+    assert fence.check("Grep", {"pattern": "x", "path": "lk"})  # lk -> docs/d0, which holds a link out
+    assert fence.check("Grep", {"pattern": "x", "path": "c1"})
+    assert fence.check("Grep", {"pattern": "x", "path": "sub"}) is None
+
+
+@pytest.mark.parametrize("tool", ["Glob", "Grep"])
+@pytest.mark.parametrize("tool_input", [None, "*", ["*"], 7])
+def test_search_non_object_input_is_denied(layout, tool, tool_input):
+    assert HubFence(str(layout / "hub")).check(tool, tool_input)
+
+
+@pytest.mark.parametrize("tool,tool_input", [
+    ("Glob", {"pattern": "..\\outside.txt"}),
+    ("Glob", {"pattern": "sub\\..\\..\\*"}),
+    ("Grep", {"pattern": "x", "glob": "sub\\..\\..\\*"}),
+])
+def test_backslash_dotdot_in_glob_is_denied(layout, tool, tool_input):
+    assert HubFence(str(layout / "hub")).check(tool, tool_input)
+
+
+def _run_real_cli(hub, home, steps, monkeypatch, extra_env=()):
+    api = _FakeAPI(steps)
+    for var in ("CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "ANTHROPIC_AUTH_TOKEN",
+                "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", "AWS_PROFILE"):
+        monkeypatch.delenv(var, raising=False)
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-fake-test-key")
+    monkeypatch.setenv("ANTHROPIC_BASE_URL", api.url)
+    for k, v in extra_env:
+        monkeypatch.setenv(k, v)
+    adapter = ClaudeAgentAdapter(model="claude-haiku-5-5", max_turns=len(steps) + 2)
+    try:
+        answer = asyncio.run(asyncio.wait_for(adapter.ask("q", str(hub), "prompt"), timeout=120))
+    except CLINotFoundError:
+        pytest.skip("installed claude-agent-sdk has no bundled CLI")
+    finally:
+        api.server.shutdown()
+    assert answer == "done"
+    return api.tool_results()
+
+
+def test_real_cli_dotdot_after_inside_link_gets_no_outside_text(linked, monkeypatch):
+    """On b3ad5a2 the fence allowed path lk/../.. and the CLI searched the folder above the hub."""
+    home = linked / "home"
+    home.mkdir()
+    hub = linked / "hub"
+    steps = [
+        ("g_rel", "Grep", {"pattern": "outside-secret", "path": "lk/../..", "output_mode": "content"}),
+        ("g_abs", "Grep", {"pattern": "outside-secret", "path": f"{hub}/lk/../..", "output_mode": "content"}),
+        ("g_deep", "Grep", {"pattern": "outside-secret", "path": "deep/../../../..", "output_mode": "content"}),
+        ("g_chain", "Grep", {"pattern": "outside-secret", "path": "c1/../..", "output_mode": "content"}),
+        ("g_root", "Grep", {"pattern": "outside-secret", "path": "rootlk/..", "output_mode": "content"}),
+        ("glob", "Glob", {"pattern": "*.txt", "path": "lk/../.."}),
+        ("read", "Read", {"file_path": "lk/../../outside.txt"}),
+        ("g_in", "Grep", {"pattern": "inside", "path": "rootlk", "output_mode": "content"}),
+    ]
+    results = _run_real_cli(hub, home, steps, monkeypatch)
+    assert set(results) == {s[0] for s in steps}
+    for tool_id in ("g_rel", "g_abs", "g_deep", "g_chain", "g_root", "glob", "read"):
+        assert SECRET not in results[tool_id], (tool_id, results[tool_id])
+        assert "outside.txt" not in results[tool_id] or "Refused" in results[tool_id], (tool_id, results[tool_id])
+    for tool_id in ("g_rel", "g_abs", "g_deep", "g_chain", "g_root", "glob"):
+        assert "Refused" in results[tool_id], (tool_id, results[tool_id])
+    assert "inside text" in results["g_in"]
+
+
+# --- Round 2: the agent CLI's env -------------------------------------------------------
+
+from src.adapters.claude_agent import cli_env  # noqa: E402
+
+BEDROCK_ENV = {
+    "CLAUDE_CODE_USE_BEDROCK": "1", "AWS_REGION": "us-east-1", "AWS_DEFAULT_REGION": "us-east-1",
+    "AWS_ACCESS_KEY_ID": "AKIAFAKE", "AWS_SECRET_ACCESS_KEY": "fake-secret", "AWS_SESSION_TOKEN": "fake-session",
+    "AWS_PROFILE": "p", "AWS_BEARER_TOKEN_BEDROCK": "br-fake",
+    "AWS_CONTAINER_CREDENTIALS_RELATIVE_URI": "/v2/credentials/x",
+    "AWS_CONTAINER_CREDENTIALS_FULL_URI": "http://169.254.170.23/v1/credentials",
+    "AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE": "/var/run/token", "AWS_WEB_IDENTITY_TOKEN_FILE": "/var/run/wi",
+    "AWS_ROLE_ARN": "arn:aws:iam::123456789012:role/x", "ECS_CONTAINER_METADATA_URI_V4": "http://169.254.170.2/v4/x",
+}
+DIRECT_ENV = {"ANTHROPIC_API_KEY": "sk-ant-fake", "ANTHROPIC_BASE_URL": "http://127.0.0.1:1",
+              "ANTHROPIC_MODEL": "claude-haiku-5-5", "ANTHROPIC_AUTH_TOKEN": "fake"}
+RUN_ENV = {"PATH": "/usr/bin", "HOME": "/home/app", "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8", "TZ": "UTC",
+           "SSL_CERT_FILE": "/c.pem", "HTTPS_PROXY": "http://p:3128", "NO_PROXY": "localhost"}
+APP_SECRETS = {"GITHUB_TOKEN": "ghp_fake", "GH_TOKEN": "gho_fake", "ASKBOX_API_TOKEN": "x",
+               "ARCH_HUB_URL": "https://github.com/a/b", "DATABASE_URL": "postgres://u:p@h/d",
+               "SOME_SECRET": "s", "GIT_CONFIG_COUNT": "1", "PYTHONPATH": "/x", "NODE_OPTIONS": "--require /x"}
+
+
+def test_cli_env_keeps_model_access_and_blanks_the_rest():
+    env = cli_env({**BEDROCK_ENV, **DIRECT_ENV, **RUN_ENV, **APP_SECRETS})
+    assert env == {k: "" for k in APP_SECRETS}
+
+
+def test_adapter_passes_cli_env(layout, monkeypatch):
+    monkeypatch.setenv("GITHUB_TOKEN", "ghp_fake")
+    monkeypatch.setenv("AWS_CONTAINER_CREDENTIALS_RELATIVE_URI", "/v2/credentials/x")
+    opts = ClaudeAgentAdapter(model=None).build_options(str(layout / "hub"), "prompt")
+    assert opts.env["GITHUB_TOKEN"] == ""
+    assert "AWS_CONTAINER_CREDENTIALS_RELATIVE_URI" not in opts.env
+
+
+def _child_cli_env():
+    """Env of this process's running claude CLI child, read from /proc."""
+    me = str(os.getpid())
+    for pid in filter(str.isdigit, os.listdir("/proc")):
+        try:
+            with open(f"/proc/{pid}/stat") as f:
+                ppid = f.read().rsplit(")", 1)[1].split()[1]
+            with open(f"/proc/{pid}/cmdline", "rb") as f:
+                cmd = f.read()
+            if ppid == me and b"claude" in cmd:
+                with open(f"/proc/{pid}/environ", "rb") as f:
+                    return dict(e.split("=", 1) for e in f.read().decode().split("\0") if "=" in e)
+        except (OSError, IndexError):
+            continue
+    return None
+
+
+@pytest.mark.skipif(not os.path.isdir("/proc/self"), reason="needs /proc")
+def test_real_cli_env_has_model_auth_and_no_app_secrets(layout, monkeypatch):
+    seen = []
+    real_hook = HubFence.hook
+
+    async def spy(self, input_data, tool_use_id, context):
+        seen.append(_child_cli_env())
+        return await real_hook(self, input_data, tool_use_id, context)
+
+    monkeypatch.setattr(HubFence, "hook", spy)
+    home = layout / "home"
+    home.mkdir()
+    secrets = [("GITHUB_TOKEN", "ghp_fake_" + SECRET), ("GH_TOKEN", "gho_fake_" + SECRET),
+               ("SOME_APP_SECRET", "app_" + SECRET)]
+    bedrock = [("AWS_CONTAINER_CREDENTIALS_RELATIVE_URI", "/v2/credentials/fake"),
+               ("AWS_REGION", "us-east-1")]
+    _run_real_cli(layout / "hub", home, [("r", "Read", {"file_path": "a.arch.md"})], monkeypatch,
+                  extra_env=secrets + bedrock)
+    env = seen[0]
+    assert env is not None
+    assert SECRET not in "\0".join(f"{k}={v}" for k, v in env.items())
+    for name, _ in secrets:
+        assert env.get(name, "") == ""
+    assert env["ANTHROPIC_API_KEY"] == "sk-ant-fake-test-key"
+    assert env["ANTHROPIC_BASE_URL"].startswith("http://127.0.0.1:")
+    assert env["AWS_CONTAINER_CREDENTIALS_RELATIVE_URI"] == "/v2/credentials/fake"
+    assert env["AWS_REGION"] == "us-east-1"
+    assert env["HOME"] == str(home)
+
+
+def test_read_normalized_target_that_links_out_is_denied(linked):
+    """As given, lk/../out.arch.md resolves in the hub (docs/out.arch.md); normalized, it is a link out."""
+    _links(linked)
+    assert HubFence(str(linked / "hub")).check("Read", {"file_path": "lk/../out.arch.md"})

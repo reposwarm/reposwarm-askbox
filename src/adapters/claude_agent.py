@@ -1,6 +1,8 @@
 """Claude Agent SDK adapter — read-only built-in tools only (Read/Glob/Grep)."""
 
 import asyncio
+import os
+
 from claude_agent_sdk import query, ClaudeAgentOptions, AssistantMessage, ResultMessage, HookMatcher
 
 from src.adapters import AgentAdapter
@@ -18,6 +20,28 @@ DISALLOWED_TOOLS = [
     "WebSearch",
     "Task",
 ]
+
+# Server env the agent CLI keeps: model access (direct API key or proxy;
+# Bedrock with keys, a profile, a Bedrock API key, ECS task-role or web-identity
+# credentials) and what a process needs to run (paths, locale, CA certs, proxy).
+CLI_ENV_PREFIXES = ("ANTHROPIC_", "CLAUDE_", "AWS_", "LC_", "XDG_")
+CLI_ENV_NAMES = frozenset({
+    "PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "TZ", "TMPDIR", "TERM",
+    "SSL_CERT_FILE", "SSL_CERT_DIR", "REQUESTS_CA_BUNDLE", "NODE_EXTRA_CA_CERTS",
+    "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "no_proxy",
+    "ECS_CONTAINER_METADATA_URI", "ECS_CONTAINER_METADATA_URI_V4",
+})
+
+
+def cli_env(environ=None) -> dict[str, str]:
+    """options.env that blanks every server variable the agent CLI does not need.
+
+    The SDK always starts the CLI with the whole server env and lets
+    options.env only override values, not remove names. So GITHUB_TOKEN,
+    GH_TOKEN and any other app secret reach the CLI as empty strings.
+    """
+    environ = os.environ if environ is None else environ
+    return {k: "" for k in environ if k not in CLI_ENV_NAMES and not k.startswith(CLI_ENV_PREFIXES)}
 
 
 class ClaudeAgentAdapter(AgentAdapter):
@@ -48,6 +72,8 @@ class ClaudeAgentAdapter(AgentAdapter):
             setting_sources=[],
             # Ignore .mcp.json in the hub and any user MCP config.
             extra_args={"strict-mcp-config": None},
+            # Only model-access and process variables keep their values (see cli_env).
+            env=cli_env(),
             # Every tool call (no matcher) goes through the fence; a hook error blocks the call.
             hooks={"PreToolUse": [HookMatcher(matcher=None, hooks=[fence.hook], on_failure="block")]},
             system_prompt=system_prompt,
