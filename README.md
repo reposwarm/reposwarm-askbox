@@ -41,7 +41,7 @@ Same image everywhere. No vendor lock-in.
 
 ## Quick Start (standalone)
 
-Run a question directly against the sample arch-hub:
+The image starts the HTTP server. You send it questions with `POST /ask` (see [HTTP API](#http-api)). The examples use the sample arch-hub.
 
 The image runs as the non-root user `app` (uid 1000, home `/home/app`). It writes only to `/output`, `/tmp/arch-hub` and its home. A bind-mounted `output` folder must be writable by uid 1000: create it first (`mkdir -p output`; on a host where your uid is not 1000, also `sudo chown 1000:1000 output`).
 
@@ -52,25 +52,56 @@ docker build -t reposwarm/askbox .
 # Or pull the pre-built image
 docker pull ghcr.io/reposwarm/askbox:latest
 
-# Ask a question
-docker run --rm \
+# Start the server
+docker run --rm -p 8082:8082 \
+  -e ARCH_HUB_URL=https://github.com/royosherove/repo-swarm-sample-results-hub.git \
+  -e ANTHROPIC_API_KEY=sk-ant-... \
+  -v $(pwd)/output:/output \
+  ghcr.io/reposwarm/askbox:latest
+```
+
+In another terminal:
+
+```bash
+# Check that it is up and the arch-hub is loaded ("arch_hub_ready": true)
+curl http://localhost:8082/health
+
+# Ask a question; the reply holds the job id
+curl -X POST http://localhost:8082/ask \
+  -H 'Content-Type: application/json' \
+  -d '{"question": "What testing frameworks are used across all repos and how do they compare?"}'
+
+# Poll the job until its status is "completed"; the answer is in its "answer" field
+curl http://localhost:8082/ask/<id>
+
+# The answer is also saved as a file
+cat output/<id>.md
+```
+
+### One-shot mode
+
+To answer one question and exit, replace the entrypoint: the image's own entrypoint is the server, which does not read `QUESTION`.
+
+```bash
+docker run --rm --entrypoint python3 \
   -e ARCH_HUB_URL=https://github.com/royosherove/repo-swarm-sample-results-hub.git \
   -e QUESTION="What testing frameworks are used across all repos and how do they compare?" \
   -e ANTHROPIC_API_KEY=sk-ant-... \
   -v $(pwd)/output:/output \
-  ghcr.io/reposwarm/askbox:latest
+  ghcr.io/reposwarm/askbox:latest -m src.agent
 
 # Read the answer
 cat output/answer.md
 ```
 
-With Amazon Bedrock:
+### Amazon Bedrock
+
+Start the server with Amazon Bedrock (for one-shot mode, change the command as shown above):
 
 ```bash
 # Option 1: Bedrock API key (simplest — no IAM setup needed)
-docker run --rm \
+docker run --rm -p 8082:8082 \
   -e ARCH_HUB_URL=https://github.com/royosherove/repo-swarm-sample-results-hub.git \
-  -e QUESTION="How do the state management approaches differ between React and Vue repos?" \
   -e CLAUDE_CODE_USE_BEDROCK=1 \
   -e AWS_REGION=us-east-1 \
   -e AWS_BEARER_TOKEN_BEDROCK=br-... \
@@ -78,9 +109,8 @@ docker run --rm \
   ghcr.io/reposwarm/askbox:latest
 
 # Option 2: IAM access keys
-docker run --rm \
+docker run --rm -p 8082:8082 \
   -e ARCH_HUB_URL=https://github.com/royosherove/repo-swarm-sample-results-hub.git \
-  -e QUESTION="How do the state management approaches differ between React and Vue repos?" \
   -e CLAUDE_CODE_USE_BEDROCK=1 \
   -e AWS_REGION=us-east-1 \
   -e AWS_ACCESS_KEY_ID=AKIA... \
@@ -89,9 +119,8 @@ docker run --rm \
   ghcr.io/reposwarm/askbox:latest
 
 # Option 3: IAM role (on EC2/ECS — credentials from instance metadata)
-docker run --rm \
+docker run --rm -p 8082:8082 \
   -e ARCH_HUB_URL=https://github.com/royosherove/repo-swarm-sample-results-hub.git \
-  -e QUESTION="How do the state management approaches differ between React and Vue repos?" \
   -e CLAUDE_CODE_USE_BEDROCK=1 \
   -e AWS_REGION=us-east-1 \
   -v $(pwd)/output:/output \
