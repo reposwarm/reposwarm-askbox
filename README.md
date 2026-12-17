@@ -202,7 +202,7 @@ python -m src.agent --question "What patterns do the repos share?" \
 | [reposwarm](https://github.com/reposwarm/reposwarm) (worker) | `ghcr.io/reposwarm/worker:latest` |
 | **reposwarm-askbox** (this repo) | `ghcr.io/reposwarm/askbox:latest` |
 
-All images are multi-arch (`linux/amd64` + `linux/arm64`), published on every push to `main`.
+All images are multi-arch (`linux/amd64` + `linux/arm64`), published on every push to `main` that changes code (a change to docs alone publishes nothing).
 
 ## License
 
