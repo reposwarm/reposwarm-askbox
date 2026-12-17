@@ -2,7 +2,7 @@
 
 The askbox server for [RepoSwarm](https://github.com/reposwarm/reposwarm). Answers architecture questions across your repos using AI.
 
-**Looking for the CLI?** → [`ask`](https://github.com/reposwarm/ask) — the standalone command-line client for querying askbox.
+**Looking for the CLI?** → [`ask`](https://github.com/reposwarm/ask-cli) — the standalone command-line client for querying askbox.
 
 ## What it does
 
@@ -153,10 +153,10 @@ docker run --rm -p 8082:8082 \
 | `AWS_PROFILE` | * | AWS SSO profile name |
 | **LiteLLM Proxy** | | |
 | `ANTHROPIC_BASE_URL` | * | LiteLLM proxy URL |
-| `LITELLM_API_KEY` | * | LiteLLM API key |
+| `ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN` | * | LiteLLM API key. Askbox does not read `LITELLM_API_KEY` |
 | **Options** | | |
 | `ASKBOX_ADAPTER` | No | Agent adapter: `claude-agent-sdk` (default) or `strands`. A `POST /ask` request may also send `claude-agent`, which means `claude-agent-sdk` |
-| `MODEL_ID` | No | Override model. Default: the Claude Agent SDK's own default; for `strands`, `us.anthropic.claude-sonnet-5-5` on Bedrock, `claude-sonnet-5-5` on the Anthropic API |
+| `MODEL_ID` | No | Override model. Default: the Claude Agent SDK's own default; for `strands`, `us.anthropic.claude-sonnet-5-5` on Bedrock, `claude-sonnet-5-5` on the Anthropic API. The `us.` default works only in US Bedrock regions; elsewhere (for example `eu-west-1`) set a `global.` ID such as `global.anthropic.claude-sonnet-5-5` |
 | `ASKBOX_ALLOWED_MODELS` | No | Comma-separated extra models a `POST /ask` request may pick. Always allowed: `MODEL_ID`, `ANTHROPIC_MODEL`, and the current RepoSwarm models (`src/models.py`): aliases `sonnet`, `opus`, `haiku`, `fable`, `sonnet-4.6`, `opus-4.6`, or their IDs in the active mode's form (`us.anthropic.*` on Bedrock, plain `claude-*` otherwise) |
 | `ASKBOX_MAX_ANSWER_CHARS` | No | Longest answer kept per job; longer answers are cut (default: `100000`). Questions are limited to 20000 characters |
 | `ASKBOX_MAX_PENDING_JOBS` | No | Questions waiting or running before `POST /ask` answers 429 (default: `20`) |
@@ -165,10 +165,9 @@ docker run --rm -p 8082:8082 \
 | `ASKBOX_MAX_STORED_JOBS` | No | Most jobs kept in memory; the oldest finished ones go first (default: `200`) |
 | `MODEL_READ_TIMEOUT_SECONDS` | No | Strands adapter: read timeout of one model call (default: `120`) |
 | `ARCH_HUB_GIT_TIMEOUT_SECONDS` | No | Timeout of one git command (default: `300`) |
-| `MAX_TOOL_CALLS` | No | Max agent tool invocations (default: 50) |
 | `OUTPUT_DIR` | No | Where to write answers. Default: `~/.askbox/output`; the Docker image sets `/output`. A relative path is taken from the start directory. Askbox checks at start that it can write there and exits with an error naming the directory if it cannot |
-| `STATUS_FILE` | No | Write progress updates to this file |
-| `REPOS_FILTER` | No | Comma-separated list of repos to scope the question to |
+| `STATUS_FILE` | No | One-shot mode only: also write the latest progress update to this file, as JSON (`detail`, `timestamp`). Progress always goes to stdout |
+| `REPOS_FILTER` | No | No effect yet: no code reads it. The `repos` field of `POST /ask` is accepted and has no effect yet either |
 
 \* At least one LLM provider must be configured. For Bedrock, the simplest option is `AWS_BEARER_TOKEN_BEDROCK` (get one from the [Bedrock console](https://console.aws.amazon.com/bedrock/) → API keys). For EC2/ECS with an IAM role, just set `CLAUDE_CODE_USE_BEDROCK=1` and `AWS_REGION`.
 
@@ -204,7 +203,7 @@ Custom tools:
 
 ## Output
 
-One-shot mode (`python -m src.agent`) writes its answer to `$OUTPUT_DIR/answer.md` (`/output/answer.md` in the Docker image). Server mode writes each answer to `$OUTPUT_DIR/<job id>.md`. Progress updates go to `$STATUS_FILE` if set, otherwise stdout.
+One-shot mode (`python -m src.agent`) writes its answer to `$OUTPUT_DIR/answer.md` (`/output/answer.md` in the Docker image). Server mode writes each answer to `$OUTPUT_DIR/<job id>.md`. One-shot mode prints progress updates to stdout and, if `$STATUS_FILE` is set, also writes the latest one to that file. Server mode does not use `STATUS_FILE`.
 
 Each job from `GET /ask` and `GET /ask/{id}` has a `model` field: the model asked for (or `MODEL_ID`) while it waits, and the model that answered once it is done. With no model set, the Claude Agent SDK adapter reports the name the Claude CLI gives for its own default (for example `claude-opus-5-5`); the Strands adapter reports its default ID.
 
@@ -249,7 +248,7 @@ python -m src.agent --question "What patterns do the repos share?" \
 | [reposwarm](https://github.com/reposwarm/reposwarm) (worker) | `ghcr.io/reposwarm/worker:latest` |
 | **reposwarm-askbox** (this repo) | `ghcr.io/reposwarm/askbox:latest` |
 
-All images are multi-arch (`linux/amd64` + `linux/arm64`), published on every push to `main`.
+All images are multi-arch (`linux/amd64` + `linux/arm64`), published on every push to `main` that changes code (a change to docs alone publishes nothing).
 
 ## License
 
