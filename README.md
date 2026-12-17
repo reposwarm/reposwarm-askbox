@@ -60,6 +60,8 @@ docker run --rm -p 8082:8082 \
   ghcr.io/reposwarm/askbox:latest
 ```
 
+`-p 8082:8082` opens the port on every network interface of the host, and the server asks for no login: anyone who can reach it can ask questions on your model key and read every answer. Use `-p 127.0.0.1:8082:8082` to keep it to this machine.
+
 In another terminal:
 
 ```bash
