@@ -120,7 +120,7 @@ docker run --rm \
 | `AWS_PROFILE` | * | AWS SSO profile name |
 | **LiteLLM Proxy** | | |
 | `ANTHROPIC_BASE_URL` | * | LiteLLM proxy URL |
-| `LITELLM_API_KEY` | * | LiteLLM API key |
+| `ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN` | * | LiteLLM API key. Askbox does not read `LITELLM_API_KEY` |
 | **Options** | | |
 | `ASKBOX_ADAPTER` | No | Agent adapter: `claude-agent-sdk` (default) or `strands`. A `POST /ask` request may also send `claude-agent`, which means `claude-agent-sdk` |
 | `MODEL_ID` | No | Override model. Default: the Claude Agent SDK's own default; for `strands`, `us.anthropic.claude-sonnet-5-5` on Bedrock, `claude-sonnet-5-5` on the Anthropic API |
