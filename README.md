@@ -209,15 +209,15 @@ Each job from `GET /ask` and `GET /ask/{id}` has a `model` field: the model aske
 
 ## Integration with RepoSwarm
 
-When used through the RepoSwarm CLI (`reposwarm ask "question"`):
+When used through the RepoSwarm CLI (`reposwarm ask --arch "question"`; without `--arch`, `reposwarm ask` hands the question to the standalone `ask` CLI if that is installed, and is otherwise the CLI help assistant, which does not use the askbox):
 
-1. CLI calls the RepoSwarm API (`POST /ask`)
-2. API starts the askbox container (via runtime adapter)
-3. Container runs, writes status updates to the API's database
-4. API returns ask-id; CLI polls for completion
-5. CLI downloads the markdown answer
+1. CLI calls the RepoSwarm API (`POST /ask/arch`). On a local Docker install it first asks the askbox directly at `http://localhost:8082` and calls the API only if that fails; with `--local` it asks the askbox directly and never calls the API
+2. API passes the question to an askbox server that is already running, at `ASKBOX_URL` (default `http://localhost:8082`), with `POST /ask`. The API does not start the container
+3. Askbox keeps the job in memory and answers with its id; the API returns it as the ask-id
+4. CLI polls the API (`GET /ask/arch/{id}`), which reads the job from the askbox (`GET /ask/{id}`)
+5. Once the job is completed, that reply holds the markdown answer
 
-The askbox doesn't know or care about the RepoSwarm API — it's just a container that takes a question and produces an answer. The API adapter handles orchestration.
+The askbox doesn't know or care about the RepoSwarm API — it's just an HTTP server that takes a question and returns an answer. The API only passes requests on.
 
 ## Development
 
