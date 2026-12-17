@@ -2,7 +2,7 @@
 
 The askbox server for [RepoSwarm](https://github.com/reposwarm/reposwarm). Answers architecture questions across your repos using AI.
 
-**Looking for the CLI?** → [`ask`](https://github.com/reposwarm/ask) — the standalone command-line client for querying askbox.
+**Looking for the CLI?** → [`ask`](https://github.com/reposwarm/ask-cli) — the standalone command-line client for querying askbox.
 
 ## What it does
 
