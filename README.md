@@ -170,6 +170,20 @@ docker run --rm -p 8082:8082 \
 
 \* At least one LLM provider must be configured. For Bedrock, the simplest option is `AWS_BEARER_TOKEN_BEDROCK` (get one from the [Bedrock console](https://console.aws.amazon.com/bedrock/) → API keys). For EC2/ECS with an IAM role, just set `CLAUDE_CODE_USE_BEDROCK=1` and `AWS_REGION`.
 
+## HTTP API
+
+The server listens on port `8082` (`ASKBOX_PORT`). It asks for no login, so publish the port only to callers you trust.
+
+| Method and path | What it does |
+|-----------------|--------------|
+| `GET /health` | Server state: `arch_hub_ready`, `arch_hub_repos`, `jobs_total`, `jobs_running`, `uptime_seconds` |
+| `POST /ask` | Queue a question. JSON body: `question` (required), `adapter`, `model` (optional). Answers `{"id": "...", "status": "queued"}`; 503 when no arch-hub is loaded, 400 for a model that is not allowed, 429 when too many questions wait |
+| `GET /ask/{id}` | One job: `status` (`queued`, `running`, `completed`, `failed`), `answer`, `error`, `model`, `tool_calls`. 404 for an unknown or expired id |
+| `GET /ask` | Jobs, newest first. Query: `limit` (1 to 200, default 20), `status` |
+| `POST /arch-hub/refresh` | Fetch the arch-hub again. Query: `url`, `branch` (optional, only values the operator allowed). Answers `{"status": "refreshed", "repos": <count>}` |
+
+Questions run one at a time. Jobs are kept in memory only, so a restart loses them.
+
 ## Agent Tools
 
 ### Claude Agent SDK (default)
