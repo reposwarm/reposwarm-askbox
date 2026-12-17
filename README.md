@@ -131,9 +131,11 @@ docker run --rm -p 8082:8082 \
 
 | Variable | Required | Description |
 |----------|----------|-------------|
-| `QUESTION` | Yes | The architecture question to answer |
-| `ARCH_HUB_URL` | Yes | `https://` URL of the arch-hub repository, with no credentials in it (http, ssh, `file://` and local paths are refused) |
+| `QUESTION` | One-shot only | The architecture question to answer. The server ignores it: send the question with `POST /ask` |
+| `ARCH_HUB_URL` | One-shot only | `https://` URL of the arch-hub repository, with no credentials in it (http, ssh, `file://` and local paths are refused). The server starts without it, and `POST /ask` answers 503 until an arch-hub is loaded |
 | `ARCH_HUB_BRANCH` | No | Branch to clone (default: `main`) |
+| `ARCH_HUB_PATH` | No | Folder the arch-hub is cloned into (default: `/tmp/arch-hub`). When the server has cloned nothing at start, it uses the `.arch.md` files already in this folder, if any |
+| `ASKBOX_PORT` | No | Port the server listens on (default: `8082`) |
 | `GITHUB_TOKEN` | No | Token for a private hub. Offered to git only for `https://github.com`, through a credential helper in git's environment; never put in the URL, argv, `.git/config` or logs |
 | `ARCH_HUB_ALLOWED_URLS` | No | Comma-separated hub URLs that `POST /arch-hub/refresh?url=` may switch to. Default: none, only `ARCH_HUB_URL` |
 | `ARCH_HUB_ALLOWED_BRANCHES` | No | Comma-separated branches that `POST /arch-hub/refresh?branch=` may switch to. Default: none, only `ARCH_HUB_BRANCH` |
