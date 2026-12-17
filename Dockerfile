@@ -29,5 +29,7 @@ USER app
 
 EXPOSE 8082
 
-# Default: HTTP server mode. Override with: docker run ... python3 -m src.agent --question "..."
+# Default: HTTP server mode. Arguments after the image name are added to this command and
+# ignored, so one-shot mode needs the entrypoint replaced:
+#   docker run --entrypoint python3 ... <image> -m src.agent --question "..."
 ENTRYPOINT ["python3", "-m", "src.server"]
