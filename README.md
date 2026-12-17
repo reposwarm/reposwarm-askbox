@@ -2,7 +2,7 @@
 
 The askbox server for [RepoSwarm](https://github.com/reposwarm/reposwarm). Answers architecture questions across your repos using AI.
 
-**Looking for the CLI?** → [`ask`](https://github.com/reposwarm/ask) — the standalone command-line client for querying askbox.
+**Looking for the CLI?** → [`ask`](https://github.com/reposwarm/ask-cli) — the standalone command-line client for querying askbox.
 
 ## What it does
 
@@ -123,7 +123,7 @@ docker run --rm \
 | `ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN` | * | LiteLLM API key. Askbox does not read `LITELLM_API_KEY` |
 | **Options** | | |
 | `ASKBOX_ADAPTER` | No | Agent adapter: `claude-agent-sdk` (default) or `strands`. A `POST /ask` request may also send `claude-agent`, which means `claude-agent-sdk` |
-| `MODEL_ID` | No | Override model. Default: the Claude Agent SDK's own default; for `strands`, `us.anthropic.claude-sonnet-5-5` on Bedrock, `claude-sonnet-5-5` on the Anthropic API |
+| `MODEL_ID` | No | Override model. Default: the Claude Agent SDK's own default; for `strands`, `us.anthropic.claude-sonnet-5-5` on Bedrock, `claude-sonnet-5-5` on the Anthropic API. The `us.` default works only in US Bedrock regions; elsewhere (for example `eu-west-1`) set a `global.` ID such as `global.anthropic.claude-sonnet-5-5` |
 | `ASKBOX_ALLOWED_MODELS` | No | Comma-separated extra models a `POST /ask` request may pick. Always allowed: `MODEL_ID`, `ANTHROPIC_MODEL`, and the current RepoSwarm models (`src/models.py`): aliases `sonnet`, `opus`, `haiku`, `fable`, `sonnet-4.6`, `opus-4.6`, or their IDs in the active mode's form (`us.anthropic.*` on Bedrock, plain `claude-*` otherwise) |
 | `ASKBOX_MAX_ANSWER_CHARS` | No | Longest answer kept per job; longer answers are cut (default: `100000`). Questions are limited to 20000 characters |
 | `ASKBOX_MAX_PENDING_JOBS` | No | Questions waiting or running before `POST /ask` answers 429 (default: `20`) |
@@ -202,7 +202,7 @@ python -m src.agent --question "What patterns do the repos share?" \
 | [reposwarm](https://github.com/reposwarm/reposwarm) (worker) | `ghcr.io/reposwarm/worker:latest` |
 | **reposwarm-askbox** (this repo) | `ghcr.io/reposwarm/askbox:latest` |
 
-All images are multi-arch (`linux/amd64` + `linux/arm64`), published on every push to `main`.
+All images are multi-arch (`linux/amd64` + `linux/arm64`), published on every push to `main` that changes code (a change to docs alone publishes nothing).
 
 ## License
 
