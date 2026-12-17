@@ -2,7 +2,7 @@
 
 The askbox server for [RepoSwarm](https://github.com/reposwarm/reposwarm). Answers architecture questions across your repos using AI.
 
-**Looking for the CLI?** → [`ask`](https://github.com/reposwarm/ask) — the standalone command-line client for querying askbox.
+**Looking for the CLI?** → [`ask`](https://github.com/reposwarm/ask-cli) — the standalone command-line client for querying askbox.
 
 ## What it does
 
@@ -41,7 +41,7 @@ Same image everywhere. No vendor lock-in.
 
 ## Quick Start (standalone)
 
-Run a question directly against the sample arch-hub:
+The image starts the HTTP server. You send it questions with `POST /ask` (see [HTTP API](#http-api)). The examples use the sample arch-hub.
 
 The image runs as the non-root user `app` (uid 1000, home `/home/app`). It writes only to `/output`, `/tmp/arch-hub` and its home. A bind-mounted `output` folder must be writable by uid 1000: create it first (`mkdir -p output`; on a host where your uid is not 1000, also `sudo chown 1000:1000 output`).
 
@@ -52,25 +52,58 @@ docker build -t reposwarm/askbox .
 # Or pull the pre-built image
 docker pull ghcr.io/reposwarm/askbox:latest
 
-# Ask a question
-docker run --rm \
+# Start the server
+docker run --rm -p 8082:8082 \
+  -e ARCH_HUB_URL=https://github.com/royosherove/repo-swarm-sample-results-hub.git \
+  -e ANTHROPIC_API_KEY=sk-ant-... \
+  -v $(pwd)/output:/output \
+  ghcr.io/reposwarm/askbox:latest
+```
+
+`-p 8082:8082` opens the port on every network interface of the host, and the server asks for no login: anyone who can reach it can ask questions on your model key and read every answer. Use `-p 127.0.0.1:8082:8082` to keep it to this machine.
+
+In another terminal:
+
+```bash
+# Check that it is up and the arch-hub is loaded ("arch_hub_ready": true)
+curl http://localhost:8082/health
+
+# Ask a question; the reply holds the job id
+curl -X POST http://localhost:8082/ask \
+  -H 'Content-Type: application/json' \
+  -d '{"question": "What testing frameworks are used across all repos and how do they compare?"}'
+
+# Poll the job until its status is "completed"; the answer is in its "answer" field
+curl http://localhost:8082/ask/<id>
+
+# The answer is also saved as a file
+cat output/<id>.md
+```
+
+### One-shot mode
+
+To answer one question and exit, replace the entrypoint: the image's own entrypoint is the server, which does not read `QUESTION`.
+
+```bash
+docker run --rm --entrypoint python3 \
   -e ARCH_HUB_URL=https://github.com/royosherove/repo-swarm-sample-results-hub.git \
   -e QUESTION="What testing frameworks are used across all repos and how do they compare?" \
   -e ANTHROPIC_API_KEY=sk-ant-... \
   -v $(pwd)/output:/output \
-  ghcr.io/reposwarm/askbox:latest
+  ghcr.io/reposwarm/askbox:latest -m src.agent
 
 # Read the answer
 cat output/answer.md
 ```
 
-With Amazon Bedrock:
+### Amazon Bedrock
+
+Start the server with Amazon Bedrock (for one-shot mode, change the command as shown above):
 
 ```bash
 # Option 1: Bedrock API key (simplest — no IAM setup needed)
-docker run --rm \
+docker run --rm -p 8082:8082 \
   -e ARCH_HUB_URL=https://github.com/royosherove/repo-swarm-sample-results-hub.git \
-  -e QUESTION="How do the state management approaches differ between React and Vue repos?" \
   -e CLAUDE_CODE_USE_BEDROCK=1 \
   -e AWS_REGION=us-east-1 \
   -e AWS_BEARER_TOKEN_BEDROCK=br-... \
@@ -78,9 +111,8 @@ docker run --rm \
   ghcr.io/reposwarm/askbox:latest
 
 # Option 2: IAM access keys
-docker run --rm \
+docker run --rm -p 8082:8082 \
   -e ARCH_HUB_URL=https://github.com/royosherove/repo-swarm-sample-results-hub.git \
-  -e QUESTION="How do the state management approaches differ between React and Vue repos?" \
   -e CLAUDE_CODE_USE_BEDROCK=1 \
   -e AWS_REGION=us-east-1 \
   -e AWS_ACCESS_KEY_ID=AKIA... \
@@ -89,9 +121,8 @@ docker run --rm \
   ghcr.io/reposwarm/askbox:latest
 
 # Option 3: IAM role (on EC2/ECS — credentials from instance metadata)
-docker run --rm \
+docker run --rm -p 8082:8082 \
   -e ARCH_HUB_URL=https://github.com/royosherove/repo-swarm-sample-results-hub.git \
-  -e QUESTION="How do the state management approaches differ between React and Vue repos?" \
   -e CLAUDE_CODE_USE_BEDROCK=1 \
   -e AWS_REGION=us-east-1 \
   -v $(pwd)/output:/output \
@@ -102,9 +133,11 @@ docker run --rm \
 
 | Variable | Required | Description |
 |----------|----------|-------------|
-| `QUESTION` | Yes | The architecture question to answer |
-| `ARCH_HUB_URL` | Yes | `https://` URL of the arch-hub repository, with no credentials in it (http, ssh, `file://` and local paths are refused) |
+| `QUESTION` | One-shot only | The architecture question to answer. The server ignores it: send the question with `POST /ask` |
+| `ARCH_HUB_URL` | One-shot only | `https://` URL of the arch-hub repository, with no credentials in it (http, ssh, `file://` and local paths are refused). The server starts without it, and `POST /ask` answers 503 until an arch-hub is loaded |
 | `ARCH_HUB_BRANCH` | No | Branch to clone (default: `main`) |
+| `ARCH_HUB_PATH` | No | Folder the arch-hub is cloned into (default: `/tmp/arch-hub`). When the server has cloned nothing at start, it uses the `.arch.md` files already in this folder, if any |
+| `ASKBOX_PORT` | No | Port the server listens on (default: `8082`) |
 | `GITHUB_TOKEN` | No | Token for a private hub. Offered to git only for `https://github.com`, through a credential helper in git's environment; never put in the URL, argv, `.git/config` or logs |
 | `ARCH_HUB_ALLOWED_URLS` | No | Comma-separated hub URLs that `POST /arch-hub/refresh?url=` may switch to. Default: none, only `ARCH_HUB_URL` |
 | `ARCH_HUB_ALLOWED_BRANCHES` | No | Comma-separated branches that `POST /arch-hub/refresh?branch=` may switch to. Default: none, only `ARCH_HUB_BRANCH` |
@@ -120,10 +153,10 @@ docker run --rm \
 | `AWS_PROFILE` | * | AWS SSO profile name |
 | **LiteLLM Proxy** | | |
 | `ANTHROPIC_BASE_URL` | * | LiteLLM proxy URL |
-| `LITELLM_API_KEY` | * | LiteLLM API key |
+| `ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN` | * | LiteLLM API key. Askbox does not read `LITELLM_API_KEY` |
 | **Options** | | |
 | `ASKBOX_ADAPTER` | No | Agent adapter: `claude-agent-sdk` (default) or `strands`. A `POST /ask` request may also send `claude-agent`, which means `claude-agent-sdk` |
-| `MODEL_ID` | No | Override model. Default: the Claude Agent SDK's own default; for `strands`, `us.anthropic.claude-sonnet-5-5` on Bedrock, `claude-sonnet-5-5` on the Anthropic API |
+| `MODEL_ID` | No | Override model. Default: the Claude Agent SDK's own default; for `strands`, `us.anthropic.claude-sonnet-5-5` on Bedrock, `claude-sonnet-5-5` on the Anthropic API. The `us.` default works only in US Bedrock regions; elsewhere (for example `eu-west-1`) set a `global.` ID such as `global.anthropic.claude-sonnet-5-5` |
 | `ASKBOX_ALLOWED_MODELS` | No | Comma-separated extra models a `POST /ask` request may pick. Always allowed: `MODEL_ID`, `ANTHROPIC_MODEL`, and the current RepoSwarm models (`src/models.py`): aliases `sonnet`, `opus`, `haiku`, `fable`, `sonnet-4.6`, `opus-4.6`, or their IDs in the active mode's form (`us.anthropic.*` on Bedrock, plain `claude-*` otherwise) |
 | `ASKBOX_MAX_ANSWER_CHARS` | No | Longest answer kept per job; longer answers are cut (default: `100000`). Questions are limited to 20000 characters |
 | `ASKBOX_MAX_PENDING_JOBS` | No | Questions waiting or running before `POST /ask` answers 429 (default: `20`) |
@@ -132,12 +165,25 @@ docker run --rm \
 | `ASKBOX_MAX_STORED_JOBS` | No | Most jobs kept in memory; the oldest finished ones go first (default: `200`) |
 | `MODEL_READ_TIMEOUT_SECONDS` | No | Strands adapter: read timeout of one model call (default: `120`) |
 | `ARCH_HUB_GIT_TIMEOUT_SECONDS` | No | Timeout of one git command (default: `300`) |
-| `MAX_TOOL_CALLS` | No | Max agent tool invocations (default: 50) |
 | `OUTPUT_DIR` | No | Where to write answers. Default: `~/.askbox/output`; the Docker image sets `/output`. A relative path is taken from the start directory. Askbox checks at start that it can write there and exits with an error naming the directory if it cannot |
-| `STATUS_FILE` | No | Write progress updates to this file |
-| `REPOS_FILTER` | No | Comma-separated list of repos to scope the question to |
+| `STATUS_FILE` | No | One-shot mode only: also write the latest progress update to this file, as JSON (`detail`, `timestamp`). Progress always goes to stdout |
+| `REPOS_FILTER` | No | No effect yet: no code reads it. The `repos` field of `POST /ask` is accepted and has no effect yet either |
 
 \* At least one LLM provider must be configured. For Bedrock, the simplest option is `AWS_BEARER_TOKEN_BEDROCK` (get one from the [Bedrock console](https://console.aws.amazon.com/bedrock/) → API keys). For EC2/ECS with an IAM role, just set `CLAUDE_CODE_USE_BEDROCK=1` and `AWS_REGION`.
+
+## HTTP API
+
+The server listens on port `8082` (`ASKBOX_PORT`). It asks for no login, so publish the port only to callers you trust.
+
+| Method and path | What it does |
+|-----------------|--------------|
+| `GET /health` | Server state: `arch_hub_ready`, `arch_hub_repos`, `jobs_total`, `jobs_running`, `uptime_seconds` |
+| `POST /ask` | Queue a question. JSON body: `question` (required), `adapter`, `model` (optional). Answers `{"id": "...", "status": "queued"}`; 503 when no arch-hub is loaded, 400 for a model that is not allowed, 429 when too many questions wait |
+| `GET /ask/{id}` | One job: `status` (`queued`, `running`, `completed`, `failed`), `answer`, `error`, `model`, `tool_calls`. 404 for an unknown or expired id |
+| `GET /ask` | Jobs, newest first. Query: `limit` (1 to 200, default 20), `status` |
+| `POST /arch-hub/refresh` | Fetch the arch-hub again. Query: `url`, `branch` (optional, only values the operator allowed). Answers `{"status": "refreshed", "repos": <count>}` |
+
+Questions run one at a time. Jobs are kept in memory only, so a restart loses them.
 
 ## Agent Tools
 
@@ -157,7 +203,7 @@ Custom tools:
 
 ## Output
 
-One-shot mode (`python -m src.agent`) writes its answer to `$OUTPUT_DIR/answer.md` (`/output/answer.md` in the Docker image). Server mode writes each answer to `$OUTPUT_DIR/<job id>.md`. Progress updates go to `$STATUS_FILE` if set, otherwise stdout.
+One-shot mode (`python -m src.agent`) writes its answer to `$OUTPUT_DIR/answer.md` (`/output/answer.md` in the Docker image). Server mode writes each answer to `$OUTPUT_DIR/<job id>.md`. One-shot mode prints progress updates to stdout and, if `$STATUS_FILE` is set, also writes the latest one to that file. Server mode does not use `STATUS_FILE`.
 
 Each job from `GET /ask` and `GET /ask/{id}` has a `model` field: the model asked for (or `MODEL_ID`) while it waits, and the model that answered once it is done. With no model set, the Claude Agent SDK adapter reports the name the Claude CLI gives for its own default (for example `claude-opus-5-5`); the Strands adapter reports its default ID.
 
@@ -202,7 +248,7 @@ python -m src.agent --question "What patterns do the repos share?" \
 | [reposwarm](https://github.com/reposwarm/reposwarm) (worker) | `ghcr.io/reposwarm/worker:latest` |
 | **reposwarm-askbox** (this repo) | `ghcr.io/reposwarm/askbox:latest` |
 
-All images are multi-arch (`linux/amd64` + `linux/arm64`), published on every push to `main`.
+All images are multi-arch (`linux/amd64` + `linux/arm64`), published on every push to `main` that changes code (a change to docs alone publishes nothing).
 
 ## License
 
