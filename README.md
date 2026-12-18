@@ -197,7 +197,7 @@ Custom tools:
 
 | Tool | Description |
 |------|-------------|
-| `list_repos()` | Returns manifest — all repo names, types, one-line summaries |
+| `list_repos()` | Returns the manifest: each repo's name, one-line summary, section names and line count |
 | `read_arch(repo, section?)` | Read a repo's full `.arch.md` or a specific section |
 | `search_arch(query)` | Text search across all arch files, returns matching lines with context |
 
