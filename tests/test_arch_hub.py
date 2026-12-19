@@ -240,3 +240,90 @@ class TestClone:
         # Verify search works
         results = hub.search("TypeScript")
         assert len(results) > 0
+
+
+# Shaped like a real worker file: each section is "# <name>", an empty line,
+# then the model's own text, which has its own "# " title, "# " comments in
+# code blocks, and sometimes a code fence it never closed.
+REAL_SHAPED_ARCH = """# hl_overview
+
+High level overview of the codebase
+
+# Repository Analysis: demo
+
+## Project Purpose
+A demo service.
+
+## Build
+
+```bash
+# Install dependencies
+pnpm install
+
+# Linting
+pnpm lint
+```
+
+Built with pnpm.
+
+# DBs
+
+Databases the code talks to
+
+# Database Analysis
+
+PostgreSQL through Prisma.
+
+```sql
+SELECT 1;
+
+# dependencies
+
+Libraries and services the code depends on
+
+# Dependency Report
+
+- express ^5.0
+"""
+
+
+@pytest.fixture
+def real_hub(tmp_path):
+    (tmp_path / "demo.arch.md").write_text(REAL_SHAPED_ARCH)
+    h = ArchHub(str(tmp_path))
+    h.load()
+    return h
+
+
+class TestRealShapedFile:
+    def test_sections_are_only_the_worker_headings(self, real_hub):
+        assert real_hub.repos["demo"].sections == ["hl_overview", "DBs", "dependencies"]
+
+    def test_section_holds_its_whole_text(self, real_hub):
+        content = real_hub.read_arch("demo", "hl_overview")
+        assert content.startswith("# hl_overview")
+        assert "# Repository Analysis: demo" in content
+        assert "A demo service." in content
+        assert "pnpm install" in content
+        assert "pnpm lint" in content
+        assert "Built with pnpm." in content
+        assert "# DBs" not in content
+
+    def test_one_word_section_with_capitals(self, real_hub):
+        content = real_hub.read_arch("demo", "DBs")
+        assert content.startswith("# DBs")
+        assert "PostgreSQL through Prisma." in content
+        assert "express" not in content
+
+    def test_section_is_matched_by_its_whole_name(self, real_hub):
+        content = real_hub.read_arch("demo", "dependencies")
+        assert content.startswith("# dependencies")
+        assert "express ^5.0" in content
+
+    def test_part_of_a_name_is_not_a_section(self, real_hub):
+        assert real_hub.read_arch("demo", "overview") is None
+        assert real_hub.read_arch("demo", "Install dependencies") is None
+
+    def test_section_after_an_unclosed_code_fence_is_found(self, real_hub):
+        # The model left the sql block in DBs open; dependencies still starts.
+        assert "dependencies" in real_hub.repos["demo"].sections
