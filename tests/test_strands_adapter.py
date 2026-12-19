@@ -2,6 +2,7 @@
 
 import asyncio
 import os
+import threading
 import time
 from unittest.mock import patch
 
@@ -132,3 +133,87 @@ def test_health_answers_while_strands_job_runs(monkeypatch, tmp_path):
     assert elapsed < 1
     assert job.status == server.AskStatus.completed
     assert job.answer == "answer"
+
+
+def _strands_job(server, job_id: str, question: str):
+    job = server.AskJob(id=job_id, question=question, status=server.AskStatus.queued,
+                        adapter="strands", created_at=time.time())
+    server.jobs[job.id] = job
+    return job
+
+
+def test_strands_job_counts_its_tool_calls(monkeypatch, tmp_path):
+    """Each tool the Strands agent calls is counted on the job, as for the Claude adapter."""
+    from src import server
+
+    monkeypatch.setenv("CLAUDE_CODE_USE_BEDROCK", "1")
+    monkeypatch.setattr(server, "ARCH_HUB_PATH", str(tmp_path))
+    monkeypatch.setattr(server, "OUTPUT_DIR", str(tmp_path / "out"))
+
+    class FakeAgent:
+        def __init__(self, model, **kwargs):
+            pass
+
+        def __call__(self, question):
+            strands_adapter.list_repos()
+            strands_adapter.search_arch(query="billing")
+            return "answer"
+
+    job = _strands_job(server, "count1", "q")
+    try:
+        with patch.object(strands_adapter, "Agent", FakeAgent), \
+             patch.object(strands_adapter, "BedrockModel", _FakeModel):
+            asyncio.run(server._run_job(job))
+    finally:
+        server.jobs.pop("count1", None)
+
+    assert job.status == server.AskStatus.completed
+    assert job.tool_calls == 2
+
+
+def test_late_tool_call_of_a_timed_out_run_stays_on_its_own_job(monkeypatch, tmp_path):
+    """A Strands run that timed out keeps working in its thread. A tool it
+    calls later must not be counted on the job that runs next."""
+    from src import server
+
+    monkeypatch.setenv("CLAUDE_CODE_USE_BEDROCK", "1")
+    monkeypatch.setattr(server, "ARCH_HUB_PATH", str(tmp_path))
+    monkeypatch.setattr(server, "OUTPUT_DIR", str(tmp_path / "out"))
+    monkeypatch.setattr(server, "JOB_TIMEOUT_SECONDS", 0.2)
+    go_on = threading.Event()
+
+    class FakeAgent:
+        def __init__(self, model, **kwargs):
+            pass
+
+        def __call__(self, question):
+            if question == "slow":
+                go_on.wait(timeout=5)  # still here when the job times out
+            strands_adapter.list_repos()
+            return "answer"
+
+    slow = _strands_job(server, "late1", "slow")
+    fast = _strands_job(server, "late2", "fast")
+
+    async def scenario():
+        await server._run_job(slow)  # times out; its thread is still waiting
+        await server._run_job(fast)
+        go_on.set()  # now the old thread makes its tool call
+        for _ in range(200):
+            if slow.tool_calls:
+                break
+            await asyncio.sleep(0.01)
+
+    try:
+        with patch.object(strands_adapter, "Agent", FakeAgent), \
+             patch.object(strands_adapter, "BedrockModel", _FakeModel):
+            asyncio.run(scenario())
+    finally:
+        go_on.set()
+        server.jobs.pop("late1", None)
+        server.jobs.pop("late2", None)
+
+    assert slow.status == server.AskStatus.failed
+    assert fast.status == server.AskStatus.completed
+    assert fast.tool_calls == 1
+    assert slow.tool_calls == 1
