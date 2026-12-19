@@ -26,6 +26,9 @@ _HELPER = (
     f'printf "username=%s\\npassword=%s\\n" "${_ENV_USER}" "${_ENV_PASS}"; }}; f'
 )
 GIT_TIMEOUT_SECONDS = int(os.environ.get("ARCH_HUB_GIT_TIMEOUT_SECONDS", "300"))
+# A section heading as the RepoSwarm worker writes it: "# <name>", where the
+# name is one word (hl_overview, DBs, APIs).
+_SECTION_HEADING_RE = re.compile(r"^# ([A-Za-z0-9_]+)\s*$")
 
 
 class HubError(Exception):
@@ -254,14 +257,33 @@ class ArchHub:
 
         return results
 
+    def _section_starts(self, lines: list[str]) -> list[tuple[int, str]]:
+        """Line index and name of each section heading in an arch file.
+
+        The worker writes a heading as "# <name>" with an empty line before and
+        after it. The model's own text has other "# " lines that are not
+        headings: its title ("# Repository Analysis: X") and comments in code
+        blocks ("# Install dependencies", or "# Linting" right above a command).
+
+        shortcut: code fences are not tracked. Real files hold fences the model
+        never closed, and tracking them would hide every section after one. A
+        one-word comment with an empty line on both sides, inside a code block,
+        is still taken as a heading; track fences if the worker starts to close them.
+        """
+        starts = []
+        for i, line in enumerate(lines):
+            match = _SECTION_HEADING_RE.match(line)
+            if not match:
+                continue
+            blank_before = i == 0 or not lines[i - 1].strip()
+            blank_after = i + 1 == len(lines) or not lines[i + 1].strip()
+            if blank_before and blank_after:
+                starts.append((i, match.group(1)))
+        return starts
+
     def _extract_sections(self, content: str) -> list[str]:
-        """Extract section names (# headers) from arch file."""
-        sections = []
-        for line in content.split("\n"):
-            if line.startswith("# ") and not line.startswith("# Repository"):
-                section_name = line[2:].strip()
-                sections.append(section_name)
-        return sections
+        """Extract the section names from an arch file."""
+        return [name for _, name in self._section_starts(content.split("\n"))]
 
     def _extract_summary(self, content: str) -> str:
         """Extract a one-line summary from the arch file."""
@@ -286,20 +308,17 @@ class ArchHub:
         return ""
 
     def _extract_section_content(self, content: str, section: str) -> str | None:
-        """Extract content of a specific section from an arch file."""
+        """Extract one section, from its heading to the next section heading.
+
+        The section is found by its whole name; upper and lower case are the same.
+        """
         lines = content.split("\n")
-        section_lower = section.lower()
-        capturing = False
-        result_lines = []
+        starts = self._section_starts(lines)
+        wanted = section.strip().lower()
 
-        for line in lines:
-            if line.startswith("# ") and section_lower in line.lower():
-                capturing = True
-                result_lines.append(line)
-                continue
-            if capturing:
-                if line.startswith("# ") and section_lower not in line.lower():
-                    break
-                result_lines.append(line)
+        for n, (start, name) in enumerate(starts):
+            if name.lower() == wanted:
+                end = starts[n + 1][0] if n + 1 < len(starts) else len(lines)
+                return "\n".join(lines[start:end])
 
-        return "\n".join(result_lines) if result_lines else None
+        return None
