@@ -37,7 +37,10 @@ _hub: ArchHub | None = None
 _on_status: contextvars.ContextVar = contextvars.ContextVar("on_status", default=None)
 # Strands can run several tools at once, each in its own thread; the lock
 # keeps the job's count right when two of them report at the same moment.
-_report_lock = threading.Lock()
+# The job does its counting inside the callback, so the lock is held while
+# the callback runs. Re-entrant, so a callback that itself reports a tool
+# call does not wait on the lock its own thread holds.
+_report_lock = threading.RLock()
 
 
 def _report_tool_call(name: str) -> None:
