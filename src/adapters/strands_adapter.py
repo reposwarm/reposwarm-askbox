@@ -1,7 +1,9 @@
 """Strands SDK adapter — uses custom arch-hub tools."""
 
 import asyncio
+import contextvars
 import os
+import threading
 from botocore.config import Config as BotocoreConfig
 from strands import Agent, tool
 from strands.models.bedrock import BedrockModel
@@ -28,6 +30,26 @@ def resolve_model_id(model_id: str | None, use_bedrock: bool) -> str:
 # Module-level arch hub reference for tools
 _hub: ArchHub | None = None
 
+# The status callback of the job this run belongs to. A context variable, not a
+# plain global: each run's thread gets its own copy (asyncio.to_thread copies
+# the context), so a run that timed out and is still working reports its tool
+# calls to its own job, never to the job that runs next.
+_on_status: contextvars.ContextVar = contextvars.ContextVar("on_status", default=None)
+# Strands can run several tools at once, each in its own thread; the lock
+# keeps the job's count right when two of them report at the same moment.
+# The job does its counting inside the callback, so the lock is held while
+# the callback runs. Re-entrant, so a callback that itself reports a tool
+# call does not wait on the lock its own thread holds.
+_report_lock = threading.RLock()
+
+
+def _report_tool_call(name: str) -> None:
+    """Tell the job a tool was called, in the text the Claude adapter also sends."""
+    on_status = _on_status.get()
+    if on_status:
+        with _report_lock:
+            on_status(f"Tool: {name}")
+
 
 @tool
 def list_repos() -> str:
@@ -35,6 +57,7 @@ def list_repos() -> str:
     Call this first to understand what repos are available before reading specific files.
     Returns a JSON manifest of all repos with name, summary, sections, and line count."""
     import json
+    _report_tool_call("list_repos")
     if not _hub:
         return "Error: arch-hub not loaded"
     return json.dumps(_hub.get_manifest(), indent=2)
@@ -48,6 +71,7 @@ def read_arch(repo: str, section: str = "") -> str:
         section: Optional section name to read (e.g., 'hl_overview', 'dependencies').
                  If empty, returns the full arch file.
     Use list_repos() first to see available repos and sections."""
+    _report_tool_call("read_arch")
     if not _hub:
         return "Error: arch-hub not loaded"
     sec = section if section else None
@@ -67,6 +91,7 @@ def search_arch(query: str, max_results: int = 20) -> str:
         query: Search string (case-insensitive)
         max_results: Maximum number of results to return (default 20)
     Returns matching lines with surrounding context from across all repos."""
+    _report_tool_call("search_arch")
     if not _hub:
         return "Error: arch-hub not loaded"
     results = _hub.search(query, max_results)
@@ -94,6 +119,7 @@ class StrandsAdapter(AgentAdapter):
         on_status: callable = None,
     ) -> str:
         global _hub
+        _on_status.set(on_status)
         
         # Load arch-hub
         if on_status:
