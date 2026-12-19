@@ -217,3 +217,26 @@ def test_late_tool_call_of_a_timed_out_run_stays_on_its_own_job(monkeypatch, tmp
     assert fast.status == server.AskStatus.completed
     assert fast.tool_calls == 1
     assert slow.tool_calls == 1
+
+
+def test_status_callback_that_reports_a_tool_call_comes_back():
+    """The job's callback may itself report a tool call. That must not wait
+    for ever on the lock its own thread already holds."""
+    seen = []
+
+    def on_status(msg):
+        seen.append(msg)
+        if msg == "Tool: outer":
+            strands_adapter._report_tool_call("inner")
+
+    def run():
+        strands_adapter._on_status.set(on_status)
+        strands_adapter._report_tool_call("outer")
+
+    # A daemon thread: a hang fails this test and does not hold the suite.
+    thread = threading.Thread(target=run, daemon=True)
+    thread.start()
+    thread.join(timeout=2)
+
+    assert not thread.is_alive(), "the report never came back"
+    assert seen == ["Tool: outer", "Tool: inner"]
