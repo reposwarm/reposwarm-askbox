@@ -3,6 +3,7 @@
 import asyncio
 import contextvars
 import os
+import threading
 from botocore.config import Config as BotocoreConfig
 from strands import Agent, tool
 from strands.models.bedrock import BedrockModel
@@ -34,13 +35,17 @@ _hub: ArchHub | None = None
 # the context), so a run that timed out and is still working reports its tool
 # calls to its own job, never to the job that runs next.
 _on_status: contextvars.ContextVar = contextvars.ContextVar("on_status", default=None)
+# Strands can run several tools at once, each in its own thread; the lock
+# keeps the job's count right when two of them report at the same moment.
+_report_lock = threading.Lock()
 
 
 def _report_tool_call(name: str) -> None:
     """Tell the job a tool was called, in the text the Claude adapter also sends."""
     on_status = _on_status.get()
     if on_status:
-        on_status(f"Tool: {name}")
+        with _report_lock:
+            on_status(f"Tool: {name}")
 
 
 @tool
