@@ -25,11 +25,11 @@ _NO_FABLE = _ALL - {"fable"}
 _JP = frozenset({"sonnet", "opus", "haiku", "sonnet-4.6"})
 _CA = frozenset({"sonnet", "haiku"})
 _REGION_PROFILES = {
-    "eu-west-1": {"eu": _NO_FABLE},
-    "eu-west-2": {"eu": _NO_FABLE},
-    "eu-west-3": {"eu": _NO_FABLE},
-    "eu-central-1": {"eu": _NO_FABLE},
-    "eu-north-1": {"eu": _NO_FABLE},
+    "eu-west-1": {"eu": _ALL},
+    "eu-west-2": {"eu": _ALL},
+    "eu-west-3": {"eu": _ALL},
+    "eu-central-1": {"eu": _ALL},
+    "eu-north-1": {"eu": _ALL},
     "eu-central-2": {"eu": _ALL},
     "eu-south-1": {"eu": _ALL},
     "eu-south-2": {"eu": _ALL},
@@ -38,6 +38,7 @@ _REGION_PROFILES = {
     "ap-southeast-2": {"au": _NO_FABLE},
     "ap-southeast-4": {"au": _NO_FABLE},
     "ap-southeast-6": {"au": frozenset({"sonnet-4.6", "opus-4.6"})},
+    "ap-south-1": {"in": frozenset({"haiku"})},
     "ap-south-2": {"in": frozenset({"haiku"})},
     "ca-central-1": {"us": _ALL},
     "ca-west-1": {"ca": _CA, "us": _ALL - _CA},
