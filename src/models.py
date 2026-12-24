@@ -44,13 +44,21 @@ _REGION_PROFILES = {
 }
 
 
-def bedrock_model_for_region(model: str) -> str:
-    """A MODEL_TABLE `us.` ID as the same model's profile in AWS_REGION, as the worker does it.
+def bedrock_region() -> str:
+    """The region the agent CLI calls, or "" when the environment names none.
+
+    shortcut: a region set only in an AWS config file is not read; set AWS_REGION then.
+    """
+    return os.environ.get("AWS_REGION") or os.environ.get("AWS_DEFAULT_REGION") or ""
+
+
+def bedrock_model_for_region(model: str, region: str) -> str:
+    """A MODEL_TABLE `us.` ID as the same model's profile in `region`, as the worker does it.
 
     US regions, GovCloud, China, ISO, EUSC and no region keep `us.`; a region or
     model with no narrower profile gets `global.`. Any other value is kept.
     """
-    region = os.environ.get("AWS_REGION", "").strip().lower()
+    region = region.strip().lower()
     alias = next((a for a, (_, bedrock_id) in MODEL_TABLE.items() if bedrock_id == model), None)
     if not alias or not region or region.startswith(("us-", "cn-", "eusc-")) or "-iso" in region:
         return model
@@ -88,6 +96,9 @@ def resolve_request_model(model: str | None) -> str | None:
     if model.lower() in MODEL_TABLE:
         return MODEL_TABLE[model.lower()][column]
     if model in {ids[column] for ids in MODEL_TABLE.values()}:
+        return model
+    # The form of a table ID that a job shows once it ran.
+    if column and model in {bedrock_model_for_region(ids[1], bedrock_region()) for ids in MODEL_TABLE.values()}:
         return model
     mode = "Bedrock" if column else "Claude API"
     raise ModelNotAllowed(

@@ -134,13 +134,15 @@ class StrandsAdapter(AgentAdapter):
         # Determine model
         use_bedrock = os.environ.get("CLAUDE_CODE_USE_BEDROCK") == "1"
         model_id = resolve_model_id(self.model_id, use_bedrock)
+        region = os.environ.get("AWS_REGION", "us-east-1")
         if use_bedrock:
-            model_id = bedrock_model_for_region(model_id)
+            # boto3 takes AWS_DEFAULT_REGION for an empty AWS_REGION.
+            model_id = bedrock_model_for_region(model_id, region or os.environ.get("AWS_DEFAULT_REGION", ""))
         self.model_used = model_id
         if use_bedrock:
             model = BedrockModel(
                 model_id=model_id,
-                region_name=os.environ.get("AWS_REGION", "us-east-1"),
+                region_name=region,
                 boto_client_config=BotocoreConfig(read_timeout=MODEL_READ_TIMEOUT_SECONDS),
             )
         else:

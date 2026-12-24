@@ -7,7 +7,7 @@ from claude_agent_sdk import query, ClaudeAgentOptions, AssistantMessage, Result
 
 from src.adapters import AgentAdapter
 from src.hub_fence import HubFence
-from src.models import bedrock_model_for_region
+from src.models import bedrock_model_for_region, bedrock_region
 
 
 READ_ONLY_TOOLS = ["Read", "Glob", "Grep"]
@@ -69,10 +69,10 @@ class ClaudeAgentAdapter(AgentAdapter):
         env = cli_env()
         if os.environ.get("CLAUDE_CODE_USE_BEDROCK") == "1":
             if self.model:
-                self.model = bedrock_model_for_region(self.model)
+                self.model = bedrock_model_for_region(self.model, bedrock_region())
             # With no model set, the CLI reads ANTHROPIC_MODEL itself.
             given = os.environ.get("ANTHROPIC_MODEL", "")
-            mapped = bedrock_model_for_region(given)
+            mapped = bedrock_model_for_region(given, bedrock_region())
             if mapped != given:
                 env["ANTHROPIC_MODEL"] = mapped
         options = ClaudeAgentOptions(
@@ -103,6 +103,7 @@ class ClaudeAgentAdapter(AgentAdapter):
         on_status: callable = None,
     ) -> str:
         options = self.build_options(arch_hub_path, system_prompt)
+        self.model_used = self.model  # what is sent, also when the run fails
 
         result_text = ""
         tool_calls = 0
@@ -121,8 +122,6 @@ class ClaudeAgentAdapter(AgentAdapter):
                             on_status(f"Tool: {block.name} (call #{tool_calls})")
             elif isinstance(message, ResultMessage):
                 result_text = message.result if hasattr(message, "result") else ""
-
-        self.model_used = self.model or self.model_used
 
         if not result_text:
             return "Error: Agent completed without producing a result."
