@@ -16,6 +16,48 @@ MODEL_TABLE = {
     "opus-4.6": ("claude-opus-4-6", "us.anthropic.claude-opus-4-6-v1"),
 }
 
+# Where a `us.` ID of a MODEL_TABLE model does not exist, or a narrower one does:
+# region -> {prefix: the aliases with a profile of that prefix there}. A copy, for
+# these models only, of BEDROCK_REGION_PROFILES in reposwarm/reposwarm
+# src/model_ids.py (as of 2026-12-24). That one is the main table: change it first.
+_ALL = frozenset(MODEL_TABLE)
+_NO_FABLE = _ALL - {"fable"}
+_JP = frozenset({"sonnet", "opus", "haiku", "sonnet-4.6"})
+_CA = frozenset({"sonnet", "haiku"})
+_REGION_PROFILES = {
+    "eu-west-1": {"eu": _NO_FABLE},
+    "eu-west-2": {"eu": _NO_FABLE},
+    "eu-west-3": {"eu": _NO_FABLE},
+    "eu-central-1": {"eu": _NO_FABLE},
+    "eu-north-1": {"eu": _NO_FABLE},
+    "eu-central-2": {"eu": _ALL},
+    "eu-south-1": {"eu": _ALL},
+    "eu-south-2": {"eu": _ALL},
+    "ap-northeast-1": {"jp": _JP},
+    "ap-northeast-3": {"jp": _JP},
+    "ap-southeast-2": {"au": _NO_FABLE},
+    "ap-southeast-4": {"au": _NO_FABLE},
+    "ap-southeast-6": {"au": frozenset({"sonnet-4.6", "opus-4.6"})},
+    "ap-south-2": {"in": frozenset({"haiku"})},
+    "ca-central-1": {"us": _ALL},
+    "ca-west-1": {"ca": _CA, "us": _ALL - _CA},
+}
+
+
+def bedrock_model_for_region(model: str) -> str:
+    """A MODEL_TABLE `us.` ID as the same model's profile in AWS_REGION, as the worker does it.
+
+    US regions, GovCloud, China, ISO, EUSC and no region keep `us.`; a region or
+    model with no narrower profile gets `global.`. Any other value is kept.
+    """
+    region = os.environ.get("AWS_REGION", "").strip().lower()
+    alias = next((a for a, (_, bedrock_id) in MODEL_TABLE.items() if bedrock_id == model), None)
+    if not alias or not region or region.startswith(("us-", "cn-", "eusc-")) or "-iso" in region:
+        return model
+    profiles = _REGION_PROFILES.get(region, {})
+    prefix = next((p for p, aliases in profiles.items() if alias in aliases), "global")
+    return f"{prefix}.{model.removeprefix('us.')}"
+
 
 class ModelNotAllowed(ValueError):
     pass

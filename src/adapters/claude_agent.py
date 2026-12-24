@@ -7,6 +7,7 @@ from claude_agent_sdk import query, ClaudeAgentOptions, AssistantMessage, Result
 
 from src.adapters import AgentAdapter
 from src.hub_fence import HubFence
+from src.models import bedrock_model_for_region
 
 
 READ_ONLY_TOOLS = ["Read", "Glob", "Grep"]
@@ -65,6 +66,15 @@ class ClaudeAgentAdapter(AgentAdapter):
 
     def build_options(self, arch_hub_path: str, system_prompt: str) -> ClaudeAgentOptions:
         fence = HubFence(arch_hub_path)
+        env = cli_env()
+        if os.environ.get("CLAUDE_CODE_USE_BEDROCK") == "1":
+            if self.model:
+                self.model = bedrock_model_for_region(self.model)
+            # With no model set, the CLI reads ANTHROPIC_MODEL itself.
+            given = os.environ.get("ANTHROPIC_MODEL", "")
+            mapped = bedrock_model_for_region(given)
+            if mapped != given:
+                env["ANTHROPIC_MODEL"] = mapped
         options = ClaudeAgentOptions(
             tools=list(READ_ONLY_TOOLS),
             allowed_tools=list(READ_ONLY_TOOLS),
@@ -74,7 +84,7 @@ class ClaudeAgentAdapter(AgentAdapter):
             # Ignore .mcp.json in the hub and any user MCP config.
             extra_args={"strict-mcp-config": None},
             # Only model-access and process variables keep their values (see cli_env).
-            env=cli_env(),
+            env=env,
             # Every tool call (no matcher) goes through the fence; a hook error blocks the call.
             hooks={"PreToolUse": [HookMatcher(matcher=None, hooks=[fence.hook], on_failure="block")]},
             system_prompt=system_prompt,
