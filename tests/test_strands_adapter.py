@@ -67,12 +67,14 @@ def test_explicit_model_beats_env(monkeypatch):
 class _FakeModel:
     def __init__(self, model_id, **kwargs):
         self.model_id = model_id
+        self.region_name = kwargs.get("region_name")
 
 
 def _fake_agent_class(delay: float, seen: dict):
     class FakeAgent:
         def __init__(self, model, **kwargs):
             seen["model_id"] = model.model_id
+            seen["region_name"] = getattr(model, "region_name", None)
 
         def __call__(self, question):
             time.sleep(delay)  # a blocking agent run, like the real one
@@ -92,6 +94,49 @@ def test_ask_uses_default_model_when_unset(monkeypatch, tmp_path, bedrock):
         answer = asyncio.run(StrandsAdapter().ask("q", str(tmp_path), "sys"))
     assert answer == "answer"
     assert seen["model_id"] == (DEFAULT_BEDROCK_MODEL if bedrock else DEFAULT_ANTHROPIC_MODEL)
+
+
+@pytest.mark.parametrize("model, region, expected", [
+    (None, "eu-west-1", "eu.anthropic.claude-sonnet-5-5"),
+    ("us.anthropic.claude-opus-5-5", "ap-northeast-1", "jp.anthropic.claude-opus-5-5"),
+    ("us.anthropic.claude-opus-5-5", "us-west-2", "us.anthropic.claude-opus-5-5"),
+    # Unset or empty: AWS_DEFAULT_REGION, eu-west-1 in this test.
+    ("us.anthropic.claude-opus-5-5", None, "eu.anthropic.claude-opus-5-5"),
+    ("eu.anthropic.claude-opus-5-5", None, "eu.anthropic.claude-opus-5-5"),
+    ("us.anthropic.claude-opus-5-5", "", "eu.anthropic.claude-opus-5-5"),
+])
+def test_ask_uses_the_profile_of_the_region(monkeypatch, tmp_path, model, region, expected):
+    monkeypatch.delenv("MODEL_ID", raising=False)
+    monkeypatch.delenv("AWS_REGION", raising=False)
+    monkeypatch.setenv("AWS_DEFAULT_REGION", "eu-west-1")
+    if region is not None:
+        monkeypatch.setenv("AWS_REGION", region)
+    monkeypatch.setenv("CLAUDE_CODE_USE_BEDROCK", "1")
+    seen = {}
+    adapter = StrandsAdapter(model)
+    with patch.object(strands_adapter, "Agent", _fake_agent_class(0, seen)), \
+         patch.object(strands_adapter, "BedrockModel", _FakeModel):
+        asyncio.run(adapter.ask("q", str(tmp_path), "sys"))
+    assert seen["model_id"] == adapter.model_used == expected
+    assert seen["region_name"] == (region or "eu-west-1")
+
+
+@pytest.mark.parametrize("aws_region, called", [
+    (None, "us-east-1"),
+    ("", ""),  # left to boto3, which reads the AWS config file
+])
+def test_region_when_the_environment_names_none(monkeypatch, tmp_path, aws_region, called):
+    for name in ("MODEL_ID", "AWS_REGION", "AWS_DEFAULT_REGION"):
+        monkeypatch.delenv(name, raising=False)
+    if aws_region is not None:
+        monkeypatch.setenv("AWS_REGION", aws_region)
+    monkeypatch.setenv("CLAUDE_CODE_USE_BEDROCK", "1")
+    seen = {}
+    with patch.object(strands_adapter, "Agent", _fake_agent_class(0, seen)), \
+         patch.object(strands_adapter, "BedrockModel", _FakeModel):
+        asyncio.run(StrandsAdapter().ask("q", str(tmp_path), "sys"))
+    assert seen["model_id"] == DEFAULT_BEDROCK_MODEL
+    assert seen["region_name"] == called
 
 
 def test_health_answers_while_strands_job_runs(monkeypatch, tmp_path):

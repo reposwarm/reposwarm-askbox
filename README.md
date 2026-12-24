@@ -145,7 +145,7 @@ docker run --rm -p 8082:8082 \
 | `ANTHROPIC_API_KEY` | * | Anthropic API key (from platform.claude.com) |
 | **Amazon Bedrock** | | |
 | `CLAUDE_CODE_USE_BEDROCK` | * | Set to `1` to enable Bedrock |
-| `AWS_REGION` | * | AWS region (e.g. `us-east-1`) |
+| `AWS_REGION` | * | AWS region (e.g. `us-east-1`). Unset or empty: `AWS_DEFAULT_REGION` |
 | `AWS_BEARER_TOKEN_BEDROCK` | * | Bedrock API key — simplest auth, no IAM needed |
 | `AWS_ACCESS_KEY_ID` | * | IAM access key (alternative to API key) |
 | `AWS_SECRET_ACCESS_KEY` | * | IAM secret key |
@@ -156,7 +156,7 @@ docker run --rm -p 8082:8082 \
 | `ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN` | * | LiteLLM API key. Askbox does not read `LITELLM_API_KEY` |
 | **Options** | | |
 | `ASKBOX_ADAPTER` | No | Agent adapter: `claude-agent-sdk` (default) or `strands`. A `POST /ask` request may also send `claude-agent`, which means `claude-agent-sdk` |
-| `MODEL_ID` | No | Override model. Default: the Claude Agent SDK's own default; for `strands`, `us.anthropic.claude-sonnet-5-5` on Bedrock, `claude-sonnet-5-5` on the Anthropic API. The `us.` default works only in US Bedrock regions; elsewhere (for example `eu-west-1`) set a `global.` ID such as `global.anthropic.claude-sonnet-5-5` |
+| `MODEL_ID` | No | Override model. Default: the Claude Agent SDK's own default; for `strands`, `us.anthropic.claude-sonnet-5-5` on Bedrock, `claude-sonnet-5-5` on the Anthropic API. On Bedrock outside the US, the `us.` ID of a current RepoSwarm model (this default, one you give here, or one a request names, also by alias) becomes the same model's profile in the AWS region, for example `eu.` in `eu-west-1`, or `global.` where the region has none of its own. Any other value, such as an alias set here, is sent as given |
 | `ASKBOX_ALLOWED_MODELS` | No | Comma-separated extra models a `POST /ask` request may pick. Always allowed: `MODEL_ID`, `ANTHROPIC_MODEL`, and the current RepoSwarm models (`src/models.py`): aliases `sonnet`, `opus`, `haiku`, `fable`, `sonnet-4.6`, `opus-4.6`, or their IDs in the active mode's form (`us.anthropic.*` on Bedrock, plain `claude-*` otherwise) |
 | `ASKBOX_MAX_ANSWER_CHARS` | No | Longest answer kept per job; longer answers are cut (default: `100000`). Questions are limited to 20000 characters |
 | `ASKBOX_MAX_PENDING_JOBS` | No | Questions waiting or running before `POST /ask` answers 429 (default: `20`) |
