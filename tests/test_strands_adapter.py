@@ -98,12 +98,15 @@ def test_ask_uses_default_model_when_unset(monkeypatch, tmp_path, bedrock):
     (None, "eu-west-1", "eu.anthropic.claude-sonnet-5-5"),
     ("us.anthropic.claude-opus-5-5", "ap-northeast-1", "jp.anthropic.claude-opus-5-5"),
     ("us.anthropic.claude-opus-5-5", "us-west-2", "us.anthropic.claude-opus-5-5"),
+    # Unset: the client calls us-east-1. Empty: boto3 takes AWS_DEFAULT_REGION.
     ("us.anthropic.claude-opus-5-5", None, "us.anthropic.claude-opus-5-5"),
+    ("us.anthropic.claude-opus-5-5", "", "eu.anthropic.claude-opus-5-5"),
 ])
 def test_ask_uses_the_profile_of_the_region(monkeypatch, tmp_path, model, region, expected):
     monkeypatch.delenv("MODEL_ID", raising=False)
     monkeypatch.delenv("AWS_REGION", raising=False)
-    if region:
+    monkeypatch.setenv("AWS_DEFAULT_REGION", "eu-west-1")
+    if region is not None:
         monkeypatch.setenv("AWS_REGION", region)
     monkeypatch.setenv("CLAUDE_CODE_USE_BEDROCK", "1")
     seen = {}
