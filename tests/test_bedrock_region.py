@@ -9,7 +9,7 @@ os.environ["ARCH_HUB_URL"] = ""  # skip clone on startup
 
 from src.adapters import claude_agent
 from src.adapters.claude_agent import ClaudeAgentAdapter
-from src.models import MODEL_TABLE, bedrock_model_for_region, resolve_request_model
+from src.models import MODEL_TABLE, ModelNotAllowed, bedrock_model_for_region, resolve_request_model
 
 SONNET, OPUS, HAIKU, FABLE, SONNET_46, OPUS_46 = (ids[1] for ids in MODEL_TABLE.values())
 
@@ -109,3 +109,6 @@ def test_the_model_a_job_shows_can_be_asked_again(monkeypatch):
     monkeypatch.setenv("CLAUDE_CODE_USE_BEDROCK", "1")
     monkeypatch.setenv("AWS_REGION", "eu-west-1")
     assert resolve_request_model("eu.anthropic.claude-sonnet-5-5") == "eu.anthropic.claude-sonnet-5-5"
+    monkeypatch.delenv("CLAUDE_CODE_USE_BEDROCK")
+    with pytest.raises(ModelNotAllowed):
+        resolve_request_model("eu.anthropic.claude-sonnet-5-5")
