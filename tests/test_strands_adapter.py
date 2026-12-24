@@ -94,6 +94,26 @@ def test_ask_uses_default_model_when_unset(monkeypatch, tmp_path, bedrock):
     assert seen["model_id"] == (DEFAULT_BEDROCK_MODEL if bedrock else DEFAULT_ANTHROPIC_MODEL)
 
 
+@pytest.mark.parametrize("model, region, expected", [
+    (None, "eu-west-1", "eu.anthropic.claude-sonnet-5-5"),
+    ("us.anthropic.claude-opus-5-5", "ap-northeast-1", "jp.anthropic.claude-opus-5-5"),
+    ("us.anthropic.claude-opus-5-5", "us-west-2", "us.anthropic.claude-opus-5-5"),
+    ("us.anthropic.claude-opus-5-5", None, "us.anthropic.claude-opus-5-5"),
+])
+def test_ask_uses_the_profile_of_the_region(monkeypatch, tmp_path, model, region, expected):
+    monkeypatch.delenv("MODEL_ID", raising=False)
+    monkeypatch.delenv("AWS_REGION", raising=False)
+    if region:
+        monkeypatch.setenv("AWS_REGION", region)
+    monkeypatch.setenv("CLAUDE_CODE_USE_BEDROCK", "1")
+    seen = {}
+    adapter = StrandsAdapter(model)
+    with patch.object(strands_adapter, "Agent", _fake_agent_class(0, seen)), \
+         patch.object(strands_adapter, "BedrockModel", _FakeModel):
+        asyncio.run(adapter.ask("q", str(tmp_path), "sys"))
+    assert seen["model_id"] == adapter.model_used == expected
+
+
 def test_health_answers_while_strands_job_runs(monkeypatch, tmp_path):
     """A slow blocking agent run must not stop the server answering /health."""
     from src import server
