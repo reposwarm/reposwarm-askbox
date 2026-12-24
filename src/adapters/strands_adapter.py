@@ -134,7 +134,8 @@ class StrandsAdapter(AgentAdapter):
         # Determine model
         use_bedrock = os.environ.get("CLAUDE_CODE_USE_BEDROCK") == "1"
         model_id = resolve_model_id(self.model_id, use_bedrock)
-        region = bedrock_region() or "us-east-1"
+        # An empty AWS_REGION stays empty: boto3 then reads the AWS config file.
+        region = bedrock_region() or os.environ.get("AWS_REGION", "us-east-1")
         if use_bedrock:
             model_id = bedrock_model_for_region(model_id, region)
         self.model_used = model_id

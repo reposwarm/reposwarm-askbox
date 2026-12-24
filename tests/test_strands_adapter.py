@@ -121,16 +121,22 @@ def test_ask_uses_the_profile_of_the_region(monkeypatch, tmp_path, model, region
     assert seen["region_name"] == (region or "eu-west-1")
 
 
-def test_ask_calls_us_east_1_when_no_region_is_set(monkeypatch, tmp_path):
+@pytest.mark.parametrize("aws_region, called", [
+    (None, "us-east-1"),
+    ("", ""),  # left to boto3, which reads the AWS config file
+])
+def test_region_when_the_environment_names_none(monkeypatch, tmp_path, aws_region, called):
     for name in ("MODEL_ID", "AWS_REGION", "AWS_DEFAULT_REGION"):
         monkeypatch.delenv(name, raising=False)
+    if aws_region is not None:
+        monkeypatch.setenv("AWS_REGION", aws_region)
     monkeypatch.setenv("CLAUDE_CODE_USE_BEDROCK", "1")
     seen = {}
     with patch.object(strands_adapter, "Agent", _fake_agent_class(0, seen)), \
          patch.object(strands_adapter, "BedrockModel", _FakeModel):
         asyncio.run(StrandsAdapter().ask("q", str(tmp_path), "sys"))
     assert seen["model_id"] == DEFAULT_BEDROCK_MODEL
-    assert seen["region_name"] == "us-east-1"
+    assert seen["region_name"] == called
 
 
 def test_health_answers_while_strands_job_runs(monkeypatch, tmp_path):
