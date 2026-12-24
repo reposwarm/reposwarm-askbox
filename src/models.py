@@ -46,7 +46,7 @@ _REGION_PROFILES = {
 
 
 def bedrock_region() -> str:
-    """The region the agent CLI calls, or "" when the environment names none.
+    """The region both adapters call, or "" when the environment names none.
 
     shortcut: a region set only in an AWS config file is not read; set AWS_REGION then.
     """

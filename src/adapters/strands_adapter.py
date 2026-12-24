@@ -11,7 +11,7 @@ from strands.models.anthropic import AnthropicModel
 
 from src.adapters import AgentAdapter
 from src.arch_hub import ArchHub
-from src.models import MODEL_TABLE, bedrock_model_for_region
+from src.models import MODEL_TABLE, bedrock_model_for_region, bedrock_region
 
 
 # Default Claude Sonnet 5.5 IDs, used when neither the caller nor MODEL_ID names a model.
@@ -134,10 +134,9 @@ class StrandsAdapter(AgentAdapter):
         # Determine model
         use_bedrock = os.environ.get("CLAUDE_CODE_USE_BEDROCK") == "1"
         model_id = resolve_model_id(self.model_id, use_bedrock)
-        region = os.environ.get("AWS_REGION", "us-east-1")
+        region = bedrock_region() or "us-east-1"
         if use_bedrock:
-            # boto3 takes AWS_DEFAULT_REGION for an empty AWS_REGION.
-            model_id = bedrock_model_for_region(model_id, region or os.environ.get("AWS_DEFAULT_REGION", ""))
+            model_id = bedrock_model_for_region(model_id, region)
         self.model_used = model_id
         if use_bedrock:
             model = BedrockModel(
