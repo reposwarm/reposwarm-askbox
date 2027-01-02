@@ -2,6 +2,7 @@
 
 import asyncio
 import os
+from urllib.parse import urlsplit
 
 from claude_agent_sdk import query, ClaudeAgentOptions, AssistantMessage, ResultMessage, HookMatcher
 
@@ -46,10 +47,26 @@ def cli_env(environ=None) -> dict[str, str]:
     return {k: "" for k in environ if k not in CLI_ENV_NAMES and not k.startswith(CLI_ENV_PREFIXES)}
 
 
-# Providers with their own model IDs: there the CLI's default stays in charge (see opus_pin).
+# With one of these on, the CLI talks to another provider than the Claude API.
 CLOUD_PROVIDER_SWITCHES = (
     "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_MANTLE", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY",
+    "CLAUDE_CODE_USE_ANTHROPIC_AWS",
 )
+
+
+def _env(name: str) -> str:
+    return os.environ.get(name, "").strip()
+
+
+def uses_claude_api() -> bool:
+    """True when the CLI talks to the Claude API itself: no cloud provider, no proxy."""
+    if any(_env(name).lower() in ("1", "true", "yes", "on") for name in CLOUD_PROVIDER_SWITCHES):
+        return False
+    base_url = _env("ANTHROPIC_BASE_URL")
+    try:
+        return not base_url or urlsplit(base_url).hostname == "api.anthropic.com"
+    except ValueError:  # not a URL
+        return False
 
 
 def opus_pin() -> dict[str, str]:
@@ -59,14 +76,11 @@ def opus_pin() -> dict[str, str]:
     organization may not use. Empty when the operator pinned a version.
 
     A pinned model has no fallback: if it is refused, the question fails. So it is
-    also empty on a cloud provider, where the models an account may use differ and
-    the CLI's own default falls back to an older one.
+    also empty on a cloud provider or behind a proxy, where the models an account or
+    key may use differ. There the CLI's own default stays, which an SDK update can
+    change and which can fall back to an older Opus.
     """
-    def value(name: str) -> str:
-        return os.environ.get(name, "").strip()
-
-    on_cloud = any(value(name).lower() in ("1", "true", "yes", "on") for name in CLOUD_PROVIDER_SWITCHES)
-    if on_cloud or value("ANTHROPIC_DEFAULT_OPUS_MODEL"):
+    if not uses_claude_api() or _env("ANTHROPIC_DEFAULT_OPUS_MODEL"):
         return {}
     return {"ANTHROPIC_DEFAULT_OPUS_MODEL": MODEL_TABLE["opus"][0]}
 
