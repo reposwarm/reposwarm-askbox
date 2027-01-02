@@ -18,7 +18,7 @@ from src.models import MODEL_TABLE
 
 WRITE_OR_EXEC_TOOLS = ["Bash", "Write", "Edit", "WebFetch", "WebSearch"]
 MODEL_VARS = ("ANTHROPIC_MODEL", "ANTHROPIC_DEFAULT_MODEL", "ANTHROPIC_DEFAULT_OPUS_MODEL")
-PROVIDER_SWITCHES = tuple(f"CLAUDE_CODE_USE_{p}" for p in ("BEDROCK", "MANTLE", "VERTEX", "FOUNDRY"))
+PROVIDER_SWITCHES = tuple(f"CLAUDE_CODE_USE_{p}" for p in ("BEDROCK", "MANTLE", "VERTEX", "FOUNDRY", "ANTHROPIC_AWS"))
 OUR_OPUS = MODEL_TABLE["opus"][0]
 
 
@@ -87,18 +87,19 @@ def _write_hostile_hub(hub, marks):
 def cli_init(tmp_path_factory, monkeypatch):
     """Start the SDK's real CLI on a hub and return its init message.
 
-    No model call is made: the API URL points at a closed local port and the key is fake.
-    We stop at the init message, which hooks and MCP servers precede.
+    askbox is set up for the Claude API, but no model call is made: the CLI alone is then
+    sent to a closed local port, and the key is fake. We stop at the init message, which
+    hooks and MCP servers precede.
     """
-    for var in ("ANTHROPIC_AUTH_TOKEN", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN",
-                "AWS_PROFILE", *PROVIDER_SWITCHES, *MODEL_VARS):
+    for var in ("ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY",
+                "AWS_SESSION_TOKEN", "AWS_PROFILE", *PROVIDER_SWITCHES, *MODEL_VARS):
         monkeypatch.delenv(var, raising=False)
     monkeypatch.setenv("HOME", str(tmp_path_factory.mktemp("home")))
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-fake-test-key")
-    monkeypatch.setenv("ANTHROPIC_BASE_URL", "http://127.0.0.1:9")
 
     def start(hub, model=None):
         opts = ClaudeAgentAdapter(model=model).build_options(str(hub), "prompt")
+        opts.env["ANTHROPIC_BASE_URL"] = "http://127.0.0.1:9"
 
         async def first_init():
             async for message in query(prompt="hello", options=opts):
@@ -153,7 +154,7 @@ def test_model_id_wins(tmp_path, cli_init):
 def opus_pin(monkeypatch):
     """The ANTHROPIC_DEFAULT_OPUS_MODEL askbox adds to the CLI's environment, or None."""
     def build(**env):
-        for var in (*PROVIDER_SWITCHES, *MODEL_VARS):
+        for var in ("ANTHROPIC_BASE_URL", *PROVIDER_SWITCHES, *MODEL_VARS):
             monkeypatch.delenv(var, raising=False)
         for var, value in env.items():
             monkeypatch.setenv(var, value)
@@ -161,11 +162,27 @@ def opus_pin(monkeypatch):
     return build
 
 
-def test_opus_is_pinned_outside_the_cloud_providers(opus_pin):
+def test_opus_is_pinned_on_the_claude_api(opus_pin):
     assert opus_pin() == OUR_OPUS
     assert opus_pin(CLAUDE_CODE_USE_BEDROCK="0") == OUR_OPUS
     assert opus_pin(ANTHROPIC_DEFAULT_OPUS_MODEL=" ") == OUR_OPUS  # the CLI reads blank as unset
     assert opus_pin(ANTHROPIC_DEFAULT_OPUS_MODEL="claude-opus-4-6") is None
+
+
+@pytest.mark.parametrize("url", [
+    "", " ", "https://api.anthropic.com", "https://api.anthropic.com/", "HTTPS://API.Anthropic.com:443",
+])
+def test_the_claude_apis_own_address_is_no_proxy(opus_pin, url):
+    assert opus_pin(ANTHROPIC_BASE_URL=url) == OUR_OPUS
+
+
+@pytest.mark.parametrize("url", [
+    "https://litellm.example", "http://localhost:4000", "https://litellm.example/api.anthropic.com",
+    "https://api.anthropic.com.example", "https://api.anthropic.com@litellm.example", "http://[broken",
+])
+def test_a_proxy_keeps_the_cli_default(opus_pin, url):
+    """A proxy may offer only an older Opus: unpinned, the CLI falls back to it."""
+    assert opus_pin(ANTHROPIC_BASE_URL=url) is None
 
 
 @pytest.mark.parametrize("value", ["1", "true", " Yes ", "on"])
