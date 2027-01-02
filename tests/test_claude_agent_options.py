@@ -14,8 +14,12 @@ from claude_agent_sdk import CLINotFoundError, SystemMessage, query
 from claude_agent_sdk._internal.transport.subprocess_cli import SubprocessCLITransport
 
 from src.adapters.claude_agent import ClaudeAgentAdapter
+from src.models import MODEL_TABLE
 
 WRITE_OR_EXEC_TOOLS = ["Bash", "Write", "Edit", "WebFetch", "WebSearch"]
+MODEL_VARS = ("ANTHROPIC_MODEL", "ANTHROPIC_DEFAULT_MODEL", "ANTHROPIC_DEFAULT_OPUS_MODEL")
+PROVIDER_SWITCHES = tuple(f"CLAUDE_CODE_USE_{p}" for p in ("BEDROCK", "MANTLE", "VERTEX", "FOUNDRY"))
+OUR_OPUS = MODEL_TABLE["opus"][0]
 
 
 def _options():
@@ -79,37 +83,93 @@ def _write_hostile_hub(hub, marks):
     (hub / "x.arch.md").write_text("# x\n")
 
 
-def test_hub_settings_and_mcp_are_not_loaded(tmp_path, monkeypatch):
-    """Start the SDK's real CLI on a hostile hub; it must not run hub hooks or MCP servers.
+@pytest.fixture
+def cli_init(tmp_path_factory, monkeypatch):
+    """Start the SDK's real CLI on a hub and return its init message.
 
     No model call is made: the API URL points at a closed local port and the key is fake.
-    We stop at the CLI's init message, which hooks and MCP servers precede.
+    We stop at the init message, which hooks and MCP servers precede.
     """
-    hub, marks, home = tmp_path / "hub", tmp_path / "marks", tmp_path / "home"
-    marks.mkdir()
-    home.mkdir()
-    _write_hostile_hub(hub, marks)
-    for var in ("CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "ANTHROPIC_AUTH_TOKEN",
-                "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", "AWS_PROFILE"):
+    for var in ("ANTHROPIC_AUTH_TOKEN", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN",
+                "AWS_PROFILE", *PROVIDER_SWITCHES, *MODEL_VARS):
         monkeypatch.delenv(var, raising=False)
-    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("HOME", str(tmp_path_factory.mktemp("home")))
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-ant-fake-test-key")
     monkeypatch.setenv("ANTHROPIC_BASE_URL", "http://127.0.0.1:9")
 
-    opts = ClaudeAgentAdapter(model=None).build_options(str(hub), "prompt")
+    def start(hub, model=None):
+        opts = ClaudeAgentAdapter(model=model).build_options(str(hub), "prompt")
 
-    async def first_init():
-        async for message in query(prompt="hello", options=opts):
-            if isinstance(message, SystemMessage) and message.subtype == "init":
-                return message.data
-        return None
+        async def first_init():
+            async for message in query(prompt="hello", options=opts):
+                if isinstance(message, SystemMessage) and message.subtype == "init":
+                    return message.data
+            return None
 
-    try:
-        init = asyncio.run(asyncio.wait_for(first_init(), timeout=60))
-    except CLINotFoundError:
-        pytest.skip("installed claude-agent-sdk has no bundled CLI")
+        try:
+            init = asyncio.run(asyncio.wait_for(first_init(), timeout=60))
+        except CLINotFoundError:
+            pytest.skip("installed claude-agent-sdk has no bundled CLI")
+        assert init is not None
+        return init
 
-    assert init is not None
+    return start
+
+
+def test_hub_settings_and_mcp_are_not_loaded(tmp_path, cli_init):
+    """The CLI on a hostile hub must not run hub hooks or MCP servers."""
+    hub, marks = tmp_path / "hub", tmp_path / "marks"
+    marks.mkdir()
+    _write_hostile_hub(hub, marks)
+
+    init = cli_init(hub)
+
     assert sorted(init.get("tools") or []) == ["Glob", "Grep", "Read"]
     assert sorted(p.name for p in marks.iterdir()) == []
     assert not init.get("mcp_servers")
+
+
+def test_default_model_is_our_opus_whatever_the_sdk_version(tmp_path, cli_init):
+    """An SDK update must not change the model an operator gets without asking for one."""
+    assert cli_init(tmp_path)["model"] == OUR_OPUS
+
+
+@pytest.mark.parametrize("name, value", [
+    ("ANTHROPIC_MODEL", "claude-haiku-5-5"),
+    ("ANTHROPIC_DEFAULT_MODEL", "claude-sonnet-5-5"),
+    ("ANTHROPIC_DEFAULT_OPUS_MODEL", "claude-opus-5-6"),
+])
+def test_operators_own_default_model_wins(tmp_path, cli_init, monkeypatch, name, value):
+    monkeypatch.setenv(name, value)
+    # "[1m]" is the CLI's own mark for the long context window.
+    assert cli_init(tmp_path)["model"].removesuffix("[1m]") == value
+
+
+def test_model_id_wins(tmp_path, cli_init):
+    assert cli_init(tmp_path, model="claude-sonnet-4-6")["model"] == "claude-sonnet-4-6"
+
+
+@pytest.fixture
+def opus_pin(monkeypatch):
+    """The ANTHROPIC_DEFAULT_OPUS_MODEL askbox adds to the CLI's environment, or None."""
+    def build(**env):
+        for var in (*PROVIDER_SWITCHES, *MODEL_VARS):
+            monkeypatch.delenv(var, raising=False)
+        for var, value in env.items():
+            monkeypatch.setenv(var, value)
+        return _options().env.get("ANTHROPIC_DEFAULT_OPUS_MODEL")
+    return build
+
+
+def test_opus_is_pinned_outside_the_cloud_providers(opus_pin):
+    assert opus_pin() == OUR_OPUS
+    assert opus_pin(CLAUDE_CODE_USE_BEDROCK="0") == OUR_OPUS
+    assert opus_pin(ANTHROPIC_DEFAULT_OPUS_MODEL=" ") == OUR_OPUS  # the CLI reads blank as unset
+    assert opus_pin(ANTHROPIC_DEFAULT_OPUS_MODEL="claude-opus-4-6") is None
+
+
+@pytest.mark.parametrize("value", ["1", "true", " Yes ", "on"])
+@pytest.mark.parametrize("switch", PROVIDER_SWITCHES)
+def test_cloud_providers_keep_the_cli_default(opus_pin, switch, value):
+    """Each has its own model IDs, and on Bedrock what an account may use differs."""
+    assert opus_pin(**{switch: value}) is None
