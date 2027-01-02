@@ -87,9 +87,9 @@ def _write_hostile_hub(hub, marks):
 def cli_init(tmp_path_factory, monkeypatch):
     """Start the SDK's real CLI on a hub and return its init message.
 
-    askbox is set up for the Claude API, but no model call is made: the CLI alone is then
-    sent to a closed local port, and the key is fake. We stop at the init message, which
-    hooks and MCP servers precede.
+    askbox is set up for the Claude API, but nothing reaches it: the CLI's model calls go
+    to a closed local port, its other calls are off, and the key is fake. We stop at the
+    init message, which hooks and MCP servers precede.
     """
     for var in ("ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY",
                 "AWS_SESSION_TOKEN", "AWS_PROFILE", *PROVIDER_SWITCHES, *MODEL_VARS):
@@ -100,6 +100,7 @@ def cli_init(tmp_path_factory, monkeypatch):
     def start(hub, model=None):
         opts = ClaudeAgentAdapter(model=model).build_options(str(hub), "prompt")
         opts.env["ANTHROPIC_BASE_URL"] = "http://127.0.0.1:9"
+        opts.env["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] = "1"
 
         async def first_init():
             async for message in query(prompt="hello", options=opts):
