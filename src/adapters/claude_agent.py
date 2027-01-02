@@ -7,7 +7,7 @@ from claude_agent_sdk import query, ClaudeAgentOptions, AssistantMessage, Result
 
 from src.adapters import AgentAdapter
 from src.hub_fence import HubFence
-from src.models import bedrock_model_for_region, bedrock_region
+from src.models import MODEL_TABLE, bedrock_model_for_region, bedrock_region
 
 
 READ_ONLY_TOOLS = ["Read", "Glob", "Grep"]
@@ -46,6 +46,31 @@ def cli_env(environ=None) -> dict[str, str]:
     return {k: "" for k in environ if k not in CLI_ENV_NAMES and not k.startswith(CLI_ENV_PREFIXES)}
 
 
+# Providers with their own model IDs: there the CLI's default stays in charge (see opus_pin).
+CLOUD_PROVIDER_SWITCHES = (
+    "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_MANTLE", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY",
+)
+
+
+def opus_pin() -> dict[str, str]:
+    """options.env that ties the CLI's default model, `opus`, to our table's version.
+
+    Without it each claude-agent-sdk update can change the model, to one the
+    organization may not use. Empty when the operator pinned a version.
+
+    A pinned model has no fallback: if it is refused, the question fails. So it is
+    also empty on a cloud provider, where the models an account may use differ and
+    the CLI's own default falls back to an older one.
+    """
+    def value(name: str) -> str:
+        return os.environ.get(name, "").strip()
+
+    on_cloud = any(value(name).lower() in ("1", "true", "yes", "on") for name in CLOUD_PROVIDER_SWITCHES)
+    if on_cloud or value("ANTHROPIC_DEFAULT_OPUS_MODEL"):
+        return {}
+    return {"ANTHROPIC_DEFAULT_OPUS_MODEL": MODEL_TABLE["opus"][0]}
+
+
 class ClaudeAgentAdapter(AgentAdapter):
     """Agent adapter using the Claude Agent SDK.
 
@@ -66,7 +91,7 @@ class ClaudeAgentAdapter(AgentAdapter):
 
     def build_options(self, arch_hub_path: str, system_prompt: str) -> ClaudeAgentOptions:
         fence = HubFence(arch_hub_path)
-        env = cli_env()
+        env = cli_env() | opus_pin()
         if os.environ.get("CLAUDE_CODE_USE_BEDROCK") == "1":
             if self.model:
                 self.model = bedrock_model_for_region(self.model, bedrock_region())
