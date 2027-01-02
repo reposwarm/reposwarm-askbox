@@ -2,12 +2,13 @@
 
 import asyncio
 import os
+from urllib.parse import urlsplit
 
 from claude_agent_sdk import query, ClaudeAgentOptions, AssistantMessage, ResultMessage, HookMatcher
 
 from src.adapters import AgentAdapter
 from src.hub_fence import HubFence
-from src.models import bedrock_model_for_region, bedrock_region
+from src.models import MODEL_TABLE, bedrock_model_for_region, bedrock_region
 
 
 READ_ONLY_TOOLS = ["Read", "Glob", "Grep"]
@@ -46,6 +47,44 @@ def cli_env(environ=None) -> dict[str, str]:
     return {k: "" for k in environ if k not in CLI_ENV_NAMES and not k.startswith(CLI_ENV_PREFIXES)}
 
 
+# With one of these on, the CLI talks to another provider than the Claude API.
+CLOUD_PROVIDER_SWITCHES = (
+    "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_MANTLE", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY",
+    "CLAUDE_CODE_USE_ANTHROPIC_AWS",
+)
+
+
+def _env(name: str) -> str:
+    return os.environ.get(name, "").strip()
+
+
+def uses_claude_api() -> bool:
+    """True when the CLI talks to the Claude API itself: no cloud provider, no proxy."""
+    if any(_env(name).lower() in ("1", "true", "yes", "on") for name in CLOUD_PROVIDER_SWITCHES):
+        return False
+    base_url = _env("ANTHROPIC_BASE_URL")
+    try:
+        return not base_url or urlsplit(base_url).hostname == "api.anthropic.com"
+    except ValueError:  # not a URL
+        return False
+
+
+def opus_pin() -> dict[str, str]:
+    """options.env that ties the CLI's default model, `opus`, to our table's version.
+
+    Without it each claude-agent-sdk update can change the model, to one the
+    organization may not use. Empty when the operator pinned a version.
+
+    A pinned model has no fallback: if it is refused, the question fails. So it is
+    also empty on a cloud provider or behind a proxy, where the models an account or
+    key may use differ. There the CLI's own default stays, which an SDK update can
+    change and which can fall back to an older Opus.
+    """
+    if not uses_claude_api() or _env("ANTHROPIC_DEFAULT_OPUS_MODEL"):
+        return {}
+    return {"ANTHROPIC_DEFAULT_OPUS_MODEL": MODEL_TABLE["opus"][0]}
+
+
 class ClaudeAgentAdapter(AgentAdapter):
     """Agent adapter using the Claude Agent SDK.
 
@@ -66,7 +105,7 @@ class ClaudeAgentAdapter(AgentAdapter):
 
     def build_options(self, arch_hub_path: str, system_prompt: str) -> ClaudeAgentOptions:
         fence = HubFence(arch_hub_path)
-        env = cli_env()
+        env = cli_env() | opus_pin()
         if os.environ.get("CLAUDE_CODE_USE_BEDROCK") == "1":
             if self.model:
                 self.model = bedrock_model_for_region(self.model, bedrock_region())
