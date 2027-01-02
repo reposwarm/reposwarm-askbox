@@ -156,7 +156,7 @@ docker run --rm -p 8082:8082 \
 | `ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN` | * | LiteLLM API key. Askbox does not read `LITELLM_API_KEY` |
 | **Options** | | |
 | `ASKBOX_ADAPTER` | No | Agent adapter: `claude-agent-sdk` (default) or `strands`. A `POST /ask` request may also send `claude-agent`, which means `claude-agent-sdk` |
-| `MODEL_ID` | No | Override model. Default: the Claude Agent SDK's own default; for `strands`, `us.anthropic.claude-sonnet-5-5` on Bedrock, `claude-sonnet-5-5` on the Anthropic API. On Bedrock outside the US, the `us.` ID of a current RepoSwarm model (this default, one you give here, or one a request names, also by alias) becomes the same model's profile in the AWS region, for example `eu.` in `eu-west-1`, or `global.` where the region has none of its own. Any other value, such as an alias set here, is sent as given |
+| `MODEL_ID` | No | Override model. Default: `claude-opus-5-5` on the Anthropic API or a LiteLLM proxy (the `opus` of `src/models.py`; a Claude Agent SDK update does not change it, and if your key may not use it the question fails: set another model here); on Bedrock, the Claude Agent SDK's own default, which an SDK update can change and which falls back to an older Opus when your account may not use it; for `strands`, `us.anthropic.claude-sonnet-5-5` on Bedrock, `claude-sonnet-5-5` on the Anthropic API. On Bedrock outside the US, the `us.` ID of a current RepoSwarm model (this default, one you give here, or one a request names, also by alias) becomes the same model's profile in the AWS region, for example `eu.` in `eu-west-1`, or `global.` where the region has none of its own. Any other value, such as an alias set here, is sent as given |
 | `ASKBOX_ALLOWED_MODELS` | No | Comma-separated extra models a `POST /ask` request may pick. Always allowed: `MODEL_ID`, `ANTHROPIC_MODEL`, and the current RepoSwarm models (`src/models.py`): aliases `sonnet`, `opus`, `haiku`, `fable`, `sonnet-4.6`, `opus-4.6`, or their IDs in the active mode's form (`us.anthropic.*` on Bedrock, plain `claude-*` otherwise) |
 | `ASKBOX_MAX_ANSWER_CHARS` | No | Longest answer kept per job; longer answers are cut (default: `100000`). Questions are limited to 20000 characters |
 | `ASKBOX_MAX_PENDING_JOBS` | No | Questions waiting or running before `POST /ask` answers 429 (default: `20`) |
@@ -205,7 +205,7 @@ Custom tools:
 
 One-shot mode (`python -m src.agent`) writes its answer to `$OUTPUT_DIR/answer.md` (`/output/answer.md` in the Docker image). Server mode writes each answer to `$OUTPUT_DIR/<job id>.md`. One-shot mode prints progress updates to stdout and, if `$STATUS_FILE` is set, also writes the latest one to that file. Server mode does not use `STATUS_FILE`.
 
-Each job from `GET /ask` and `GET /ask/{id}` has a `model` field: the model asked for (or `MODEL_ID`) while it waits, and the model that answered once it is done. With no model set, the Claude Agent SDK adapter reports the name the Claude CLI gives for its own default (for example `claude-opus-5-5`); the Strands adapter reports its default ID.
+Each job from `GET /ask` and `GET /ask/{id}` has a `model` field: the model asked for (or `MODEL_ID`) while it waits, and the model that answered once it is done. With no model set, the Claude Agent SDK adapter reports the name the Claude CLI gives for the default it used (for example `claude-opus-5-5`); the Strands adapter reports its default ID.
 
 ## Integration with RepoSwarm
 
